@@ -1,0 +1,150 @@
+/* Piopio's styles. Named colors (@accent_bg_color and so on) keep this
+   working on the older libadwaita used for development builds. */
+
+/* Avatars are rounded squares, as XMPP clients draw them. */
+avatar { border-radius: 22%; }
+
+/* The conversation list, after Dino's. */
+.conversation-list > row { padding: 0; }
+.conversation-row { padding: 8px 6px; }
+.conversation-row .name { font-weight: 600; }
+.conversation-row .time { font-size: smaller; }
+.conversation-row .preview { opacity: 0.7; }
+.unread .conversation-row .name,
+.unread .conversation-row .time { font-weight: 800; }
+.unread .conversation-row .preview { opacity: 1; }
+.conversation-row .typing, .chat-title .typing { color: @accent_color; }
+.conversation-row .typing-dot { min-width: 6px; min-height: 6px; }
+.conversation-row .flag { opacity: 0.55; }
+.unread-badge {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+  border-radius: 999px; padding: 0 7px; min-width: 10px;
+  font-size: smaller; font-weight: bold;
+}
+
+/* Status: a dot coloured by availability. */
+.status-dot {
+  min-width: 12px; min-height: 12px; border-radius: 999px;
+  background-color: alpha(currentColor, 0.35);
+}
+.status-dot.available { background-color: @success_color; }
+.status-dot.away { background-color: @warning_color; }
+.status-dot.dnd { background-color: @error_color; }
+
+/* The chat. */
+.chat-history { background: none; padding: 6px 12px; }
+.chat-history > .message-row { padding-bottom: 1px; }
+.message-sender { font-weight: bold; font-size: smaller; margin: 0 8px 1px 8px; }
+.chat-title .title { font-weight: bold; }
+.chat-title .subtitle { font-size: smaller; opacity: 0.55; }
+.bubble { border-radius: 14px; padding: 6px 10px; margin: 0 2px; }
+.bubble.incoming { background-color: alpha(currentColor, 0.08); border-bottom-left-radius: 3px; }
+/* Ours: a tint of the accent colour with ordinary text, so marks on
+   them read whatever the accent is. */
+.bubble.outgoing {
+  border-bottom-right-radius: 3px;
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+.message.incoming { margin-right: 40px; }
+.message.outgoing { margin-left: 40px; }
+.message-state { opacity: 0.8; }
+.bubble.pending { opacity: 0.55; }
+button.message-menu { opacity: 0.45; min-width: 24px; min-height: 24px; padding: 0; }
+button.message-menu:hover { opacity: 1; }
+/* Send: the padlock inside the triangle. */
+.send-lock.closed { color: @accent_bg_color; }
+.send-lock.open { color: #c01c28; }
+.message-unencrypted { color: @error_color; }
+.undecryptable { font-style: italic; opacity: 0.7; }
+.bubble .quote {
+  border-left: 3px solid alpha(currentColor, 0.5);
+  padding-left: 6px; margin-bottom: 2px; opacity: 0.85;
+}
+/* Nested quotes: a bar each, faded and shrunk only once. */
+.bubble .quote .quote { opacity: 1; font-size: inherit; margin-bottom: 0; }
+button.reply-badge { min-height: 18px; min-width: 0; padding: 0 7px; margin: 0 2px; }
+.reactions { margin: 0 6px; }
+button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-size: smaller; }
+.attachment-picture { border-radius: 8px; }
+.attachment { min-width: 200px; }
+
+/* The box to write in, with Send attached, as in Sanctum's Assist. */
+.composer > .composer-box,
+.composer > button { min-height: 36px; }
+/* The growing box looks like an entry, joined to Send. */
+.composer > .composer-box {
+  background-color: alpha(currentColor, 0.1);
+  border-radius: 6px 0 0 6px;
+}
+.composer-box textview, .composer-box textview > text { background: none; }
+.composer > button.send { min-width: 42px; padding: 0; }
+.composer-button { min-width: 36px; min-height: 36px; }
+
+/* Calls. */
+.large-button { min-width: 56px; min-height: 56px; }
+.call-video { border-radius: 12px; background: black; }
+
+/* Fingerprints: the fingerprint itself in monospace, not the row's buttons. */
+label.fingerprint, .fingerprint .title { font-family: monospace; }
+
+/* The message menu's options look like menu items, not buttons. */
+popover.message-menu button.menu-item {
+  font-weight: normal;
+  min-height: 32px;
+  padding: 0 12px;
+}
+
+/* A hidden picture's stand-in, the size of a picture. */
+button.hidden-picture {
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.08);
+}
+button.hidden-picture:hover {
+  background-color: alpha(currentColor, 0.12);
+}
+
+/* The peer is typing: three dots bouncing in turn. */
+.typing-bubble { padding: 12px 14px; margin-top: 2px; }
+.typing-dot {
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 999px;
+  background-color: currentColor;
+  opacity: 0.35;
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+.typing-dot.second { animation-delay: 0.15s; }
+.typing-dot.third { animation-delay: 0.3s; }
+@keyframes typing-bounce {
+  0% { opacity: 0.35; transform: translateY(0); }
+  30% { opacity: 0.9; transform: translateY(-3px); }
+  60% { opacity: 0.35; transform: translateY(0); }
+  100% { opacity: 0.35; transform: translateY(0); }
+}
+
+/* A message found by searching, lit up briefly when shown. */
+.chat-history > .message-row { transition: background-color 600ms ease-out; border-radius: 12px; }
+.chat-history > .message-row.found { background-color: alpha(@accent_bg_color, 0.18); }
+
+/* The camera's shutter: large and round, red for recording. */
+.shutter { min-width: 64px; min-height: 64px; -gtk-icon-size: 28px; background-color: rgba(255, 255, 255, 0.92); color: #242424; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+.shutter.recording { color: #e01b24; }
+.capture-clock { padding: 4px 12px; border-radius: 999px; font-weight: bold; }
+.camera-view { background-color: black; }
+
+/* Hide or show a picture, in its bubble's bottom row: as small as the
+   time beside it. */
+.picture-toggle { min-width: 24px; min-height: 24px; padding: 0; margin: -4px 0; -gtk-icon-size: 14px; opacity: 0.7; }
+.picture-toggle:hover { opacity: 1; }
+
+/* A few emoji on their own, shown large. */
+.bubble .emoji-only { font-size: 250%; }
+/* A group chat message naming us. */
+.bubble.mention.incoming { box-shadow: inset 3px 0 @accent_color; }
+/* A shared location's card. */
+.bubble .location { min-width: 240px; margin: 2px 0; }
+.bubble .location-pin {
+  min-width: 40px; min-height: 40px; border-radius: 999px;
+  background: alpha(@accent_bg_color, 0.15); color: @accent_color;
+}

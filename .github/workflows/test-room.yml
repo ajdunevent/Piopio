@@ -1,0 +1,48 @@
+name: Join test room
+
+# Run by hand: has the test account (PIOPIO_TEST_JID and
+# PIOPIO_TEST_PASSWORD secrets) join a group chat and bookmark it, so it
+# stays a member and rejoins whenever it logs in.
+
+on:
+  workflow_dispatch:
+    inputs:
+      room:
+        description: The group chat's address
+        required: true
+      account:
+        description: Optional; checks the test account is this address (without showing it)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    env:
+      PIOPIO_TEST_JID: ${{ secrets.PIOPIO_TEST_JID }}
+      PIOPIO_TEST_PASSWORD: ${{ secrets.PIOPIO_TEST_PASSWORD }}
+      PIOPIO_TEST_ROOM: ${{ inputs.room }}
+    steps:
+      - name: Check the account's address
+        if: inputs.account != ''
+        env:
+          EXPECTED: ${{ inputs.account }}
+        run: |
+          have=$(printf %s "${PIOPIO_TEST_JID%%/*}" | tr A-Z a-z)
+          want=$(printf %s "${EXPECTED%%/*}" | tr A-Z a-z)
+          if [ "$have" = "$want" ]; then echo "The test account is $EXPECTED"
+          elif [ "${have#*@}" = "${want#*@}" ]; then
+            echo "::error::The test account is not $EXPECTED, but it is on ${want#*@}"; exit 1
+          else echo "::error::The test account is not $EXPECTED, nor on ${want#*@}"; exit 1; fi
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          for i in 1 2 3; do timeout 120 sudo apt-get update && break; sleep 5; done
+          sudo apt-get install -y dbus libgstreamer1.0-dev \
+            libgstreamer-plugins-bad1.0-dev libgstreamer-plugins-base1.0-dev
+      - env:
+          PIOPIO_LOG: info,piopio_daemon=debug
+        run: cargo test --locked -p piopio-daemon --test server joins_the_test_room -- --ignored

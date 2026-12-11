@@ -1,0 +1,80 @@
+# Development build of Piopio for the GNOME 51 runtime.
+#
+# Cargo downloads crates during the build (--share=network), which is fine for
+# local and CI builds. A Flathub manifest will instead vendor the crates with
+# flatpak-cargo-generator.
+#
+#   flatpak-builder --user --install --force-clean build-dir build-aux/net.dunevent.Piopio.Devel.yml
+#   flatpak run net.dunevent.Piopio
+id: net.dunevent.Piopio
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: piopio
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # The GPU, for drawing the window. The camera, for photos, videos and
+  # video calls, comes through the camera portal (on FuriOS too), so no
+  # other device is needed.
+  - --device=dri
+  # Calls: the microphone and speakers.
+  - --socket=pulseaudio
+  # Phones: ringing through Quiet and Silent for chosen conversations.
+  - --talk-name=org.sigxcpu.Feedback
+  - --system-talk-name=org.freedesktop.login1
+  # Keeping the camera's picture upright as the phone turns.
+  - --system-talk-name=net.hadess.SensorProxy
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/piopio/cargo
+modules:
+  # Spellchecking in the message box. GtkSourceView and Enchant (with the
+  # Hunspell dictionaries) come with the runtime; libspelling doesn't.
+  - name: libspelling
+    buildsystem: meson
+    config-opts:
+      - -Ddocs=false
+      - -Dintrospection=disabled
+      - -Dvapi=false
+      - -Dsysprof=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: git
+        url: https://gitlab.gnome.org/GNOME/libspelling.git
+        tag: 0.4.11
+        commit: 9e5d5ce2d3519551ac8a5430332e823e71bbc4ce
+  - name: piopio
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked --workspace
+      - install -Dm755 target/release/piopio -t /app/bin
+      - install -Dm755 target/release/piopio-daemon -t /app/bin
+      - build-aux/install-translations.sh /app
+      - install -Dm644 data/net.dunevent.Piopio.desktop -t /app/share/applications
+      - install -Dm644 data/net.dunevent.Piopio.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/net.dunevent.Piopio.Daemon.service -t /app/share/dbus-1/services
+      - install -Dm644 data/net.dunevent.Piopio.service -t /app/share/dbus-1/services
+      - install -Dm644 data/icons/hicolor/scalable/apps/net.dunevent.Piopio.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 data/icons/hicolor/symbolic/apps/net.dunevent.Piopio-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+      # Release builds leave gigabytes of intermediate files behind.
+      - rm -rf target cargo
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - build-dir
+          - .flatpak-builder
+          - .flatpak
+          - dist
