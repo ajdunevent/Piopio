@@ -495,8 +495,8 @@ pub fn accounts(window: &Rc<Window>) {
         row.insert_action_group("account", Some(&actions));
         let menu = gtk::gio::Menu::new();
         // Each account has its own keys, so its Encryption page is here.
-        menu.append(Some("_Encryption"), Some("account.encryption"));
-        menu.append(Some("_Remove Account…"), Some("account.remove"));
+        menu.append(Some(&gettext("_Encryption")), Some("account.encryption"));
+        menu.append(Some(&gettext("_Remove Account…")), Some("account.remove"));
         let more = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text(gettext("More"))
@@ -651,7 +651,7 @@ pub fn accounts(window: &Rc<Window>) {
                     account.jid
                 )),
             );
-            confirm.add_responses(&[("cancel", &gettext("_Cancel")), ("remove", "_Remove")]);
+            confirm.add_responses(&[("cancel", &gettext("_Cancel")), ("remove", &gettext("_Remove"))]);
             confirm.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
             let (account, group, row, window2) = (account.clone(), group.clone(), row.clone(), window.clone());
             confirm.connect_response(None, move |_, response| {
@@ -745,7 +745,10 @@ pub fn subscription_request(window: &Rc<Window>, account: &Rc<AccountInfo>, jid:
             "{jid} wants to add you as a contact and see when you're online."
         )),
     );
-    ask.add_responses(&[("deny", "_Decline"), ("approve", "_Accept")]);
+    ask.add_responses(&[
+        ("deny", &gettext("_Decline")),
+        ("approve", &gettext("_Accept")),
+    ]);
     ask.set_response_appearance("approve", adw::ResponseAppearance::Suggested);
     ask.set_default_response(Some("approve"));
     let roster = account.roster.clone();
@@ -807,7 +810,7 @@ fn ask_before_quitting(window: &Rc<Window>) {
         .halign(gtk::Align::Center)
         .build();
     ask.set_extra_child(Some(&again));
-    ask.add_responses(&[("cancel", &gettext("_Cancel")), ("quit", "_Quit")]);
+    ask.add_responses(&[("cancel", &gettext("_Cancel")), ("quit", &gettext("_Quit"))]);
     ask.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
     ask.set_default_response(Some("cancel"));
     let w = Rc::downgrade(window);
@@ -840,6 +843,6 @@ pub fn about(window: &Rc<Window>) {
         .issue_url("https://dev.dunevent.net/aj/Piopio/issues")
         .comments(gettext("Chat over XMPP with end-to-end encryption.\n\nNamed for the North Island piopio, whose quick, whistling call gave it its Māori name."))
         .build();
-    about.add_link("_Donate", "https://dunevent.net/donate");
+    about.add_link(&gettext("_Donate"), "https://dunevent.net/donate");
     about.present(Some(&window.window));
 }

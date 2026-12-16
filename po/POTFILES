@@ -16,6 +16,7 @@ crates/piopio/src/chat.rs
 crates/piopio/src/details.rs
 crates/piopio/src/dialogs.rs
 crates/piopio/src/encryption.rs
+crates/piopio/src/location.rs
 crates/piopio/src/main.rs
 crates/piopio/src/members.rs
 crates/piopio/src/prefs.rs

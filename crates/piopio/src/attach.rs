@@ -218,7 +218,7 @@ fn ask(
     if shown || shrinkable {
         ask.set_extra_child(Some(&extra));
     }
-    ask.add_responses(&[("cancel", "_Cancel"), ("send", "_Send")]);
+    ask.add_responses(&[("cancel", &gettext("_Cancel")), ("send", &gettext("_Send"))]);
     ask.set_response_appearance("send", adw::ResponseAppearance::Suggested);
     ask.set_default_response(Some("send"));
     ask.set_close_response("cancel");

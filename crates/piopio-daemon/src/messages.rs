@@ -348,6 +348,7 @@ impl Conversations {
             put("unread", Value::from(row.unread));
             put("last-activity", Value::from(row.last_activity));
             put("pinned", Value::from(row.pinned));
+            put("draft", Value::from(row.draft.clone()));
             put("muted", Value::from(row.muted.clone()));
             put("kind", Value::from(row.kind.clone()));
             put("avatar", Value::from(avatar));
@@ -1954,6 +1955,38 @@ impl ConversationObject {
     #[zbus(property)]
     fn pinned(&self) -> bool {
         self.row.pinned
+    }
+
+    /// What was being written and not yet sent; kept across restarts.
+    #[zbus(property)]
+    fn draft(&self) -> String {
+        self.row.draft.clone()
+    }
+
+    /// Keeps what's being written ("" forgets it).
+    async fn set_draft(
+        &mut self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        draft: String,
+    ) -> zbus::fdo::Result<()> {
+        access::check(&header)?;
+        let draft = if draft.trim().is_empty() {
+            String::new()
+        } else {
+            draft
+        };
+        if draft == self.row.draft {
+            return Ok(());
+        }
+        self.session
+            .store
+            .set_draft(self.row.id, draft.clone())
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(format!("{e:#}")))?;
+        self.row.draft = draft;
+        let _ = self.draft_changed(&emitter).await;
+        Ok(())
     }
 
     #[zbus(property)]

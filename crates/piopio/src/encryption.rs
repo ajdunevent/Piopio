@@ -399,18 +399,22 @@ fn verify_dialog(
     let (heading, text) = if yours {
         (
             gettext("Verify Your Device"),
-            "On that device, open its encryption settings (in Piopio: Accounts, then the lock) and check it shows exactly this fingerprint for itself.",
+            gettext(
+                "On that device, open its encryption settings (in Piopio: Accounts, then the lock) and check it shows exactly this fingerprint for itself.",
+            ),
         )
     } else {
         (
             gettext("Verify Device"),
-            "Ask your contact to read out the fingerprint their app shows for this device, in person or over a call. Only if it’s exactly this one is the device really theirs.",
+            gettext(
+                "Ask your contact to read out the fingerprint their app shows for this device, in person or over a call. Only if it’s exactly this one is the device really theirs.",
+            ),
         )
     };
-    let ask = adw::AlertDialog::new(Some(&heading), Some(text));
+    let ask = adw::AlertDialog::new(Some(&heading), Some(&text));
     ask.set_extra_child(Some(&body));
     ask.add_responses(&[
-        ("cancel", "_Cancel"),
+        ("cancel", &gettext("_Cancel")),
         ("differ", &gettext("They _Don’t Match")),
         ("match", &gettext("They _Match")),
     ]);

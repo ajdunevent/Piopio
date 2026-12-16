@@ -257,6 +257,13 @@ pub trait Conversation {
     fn last_activity(&self) -> zbus::Result<i64>;
     #[zbus(property)]
     fn pinned(&self) -> zbus::Result<bool>;
+
+    /// What was being written and not yet sent; kept across restarts.
+    #[zbus(property)]
+    fn draft(&self) -> zbus::Result<String>;
+
+    /// Keeps what's being written ("" forgets it).
+    fn set_draft(&self, draft: &str) -> zbus::Result<()>;
     #[zbus(property)]
     fn muted(&self) -> zbus::Result<String>;
     /// The encryption new messages get: "omemo" or "none".

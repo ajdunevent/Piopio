@@ -53,6 +53,16 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.0" date="2026-12-16">
+      <description>
+        <ul>
+          <li>Share your location from the attachment menu</li>
+          <li>Drafts: what you were writing is kept when you switch chats or close the window, and shows in the chat list</li>
+          <li>Video recordings save reliably on phones</li>
+          <li>Menus and buttons that had stayed in English can now be translated</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-10">
       <description>
         <p>The first release of Piopio, a chat app for XMPP that keeps working with no window open.</p>

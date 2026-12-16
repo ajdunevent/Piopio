@@ -117,6 +117,11 @@ pub struct ChatPage {
     mode_bar: gtk::Box,
     mode_label: gtk::Label,
     mode: RefCell<Mode>,
+    /// The draft as last kept by the daemon, and the pending save while
+    /// typing; while restoring it, typing isn't announced.
+    draft: RefCell<String>,
+    draft_timer: RefCell<Option<glib::SourceId>>,
+    restoring: Cell<bool>,
     /// Rows and their messages by message id, to update them in place.
     rows: RefCell<HashMap<String, (gtk::Box, Dict)>>,
     /// Names over replies' quotes, by the address they stand for, to
@@ -191,7 +196,7 @@ impl ChatPage {
             Some(&gettext("Conversation _Details…")),
             Some("chat.details"),
         );
-        menu.append(Some("_Delete Conversation…"), Some("chat.delete"));
+        menu.append(Some(&gettext("_Delete Conversation…")), Some("chat.delete"));
         let more = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text(gettext("Conversation Menu"))
@@ -431,6 +436,9 @@ impl ChatPage {
             mode_bar,
             mode_label,
             mode: RefCell::default(),
+            draft: RefCell::default(),
+            draft_timer: RefCell::default(),
+            restoring: Cell::new(false),
             rows: RefCell::default(),
             reply_names: RefCell::default(),
             reply_badges: RefCell::default(),
@@ -471,10 +479,14 @@ impl ChatPage {
 
         let weak = Rc::downgrade(&this);
         entry.connect_changed(move |text| {
-            if let Some(this) = weak.upgrade() {
+            if let Some(this) = weak.upgrade()
+                && !this.restoring.get()
+            {
                 this.typed(!text.is_empty());
+                this.draft_soon();
             }
         });
+        this.restore_draft();
         let weak = Rc::downgrade(&this);
         let do_send = move || {
             if let Some(this) = weak.upgrade() {
@@ -1210,7 +1222,10 @@ impl ChatPage {
                 )
             }),
         );
-        ask.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
+        ask.add_responses(&[
+            ("cancel", &gettext("_Cancel")),
+            ("delete", &gettext("_Delete")),
+        ]);
         ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         let proxy = self.proxy.clone();
         let w = Rc::downgrade(&window);
@@ -2442,7 +2457,30 @@ impl ChatPage {
         add("photo", |this| this.capture(Some(capture::Mode::Photo)));
         add("video", |this| this.capture(Some(capture::Mode::Video)));
         add("audio", |this| this.capture(None));
+        add("location", |this| this.share_location());
         self.page.insert_action_group("attach", Some(&group));
+    }
+
+    /// Finds where you are and sends it as a place.
+    fn share_location(self: &Rc<Self>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let (proxy, weak) = (self.proxy.clone(), self.window.clone());
+        crate::location::share(&window, move |body| {
+            let (proxy, weak) = (proxy.clone(), weak.clone());
+            glib::spawn_future_local(async move {
+                let sent = run(async move { proxy.send(&body, HashMap::new()).await }).await;
+                if let Err(e) = sent
+                    && let Some(window) = weak.upgrade()
+                {
+                    window.toast(&fill(
+                        &gettext("Not sent: {error}"),
+                        &[("error", &client::explain(&e))],
+                    ));
+                }
+            });
+        });
     }
 
     /// Takes a photo or records (video, or a voice message with no mode),
@@ -2999,7 +3037,10 @@ impl ChatPage {
                 "The message is removed here and for everyone whose app supports it. Others may already have read it.",
             )),
         );
-        ask.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
+        ask.add_responses(&[
+            ("cancel", &gettext("_Cancel")),
+            ("delete", &gettext("_Delete")),
+        ]);
         ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         let proxy = self.proxy.clone();
         let w = Rc::downgrade(&window);
@@ -3091,6 +3132,82 @@ impl ChatPage {
         });
     }
 
+    /// Puts the conversation's draft back in the box, unless something is
+    /// already being written there.
+    fn restore_draft(self: &Rc<Self>) {
+        let (proxy, weak) = (self.proxy.clone(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            let Ok(draft) = run(async move { proxy.draft().await }).await else {
+                return;
+            };
+            let Some(this) = weak.upgrade() else { return };
+            *this.draft.borrow_mut() = draft.clone();
+            if draft.is_empty() || !this.entry.text().is_empty() {
+                return;
+            }
+            this.restoring.set(true);
+            this.entry.set_text(&draft);
+            this.restoring.set(false);
+        });
+    }
+
+    /// Keeps the draft a moment after typing stops.
+    fn draft_soon(self: &Rc<Self>) {
+        if let Some(id) = self.draft_timer.take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
+            if let Some(this) = weak.upgrade() {
+                this.draft_timer.take();
+                this.save_draft();
+            }
+        });
+        *self.draft_timer.borrow_mut() = Some(id);
+    }
+
+    /// Keeps what's in the box as this conversation's draft, now: when
+    /// switching chats or sending. A correction being written isn't a
+    /// draft.
+    pub fn save_draft(&self) {
+        self.keep_draft(false);
+    }
+
+    /// As save_draft, waiting until it's kept: the window is closing.
+    pub fn save_draft_and_wait(&self) {
+        self.keep_draft(true);
+    }
+
+    fn keep_draft(&self, wait: bool) {
+        if let Some(id) = self.draft_timer.take() {
+            id.remove();
+        }
+        if matches!(*self.mode.borrow(), Mode::Edit(_)) {
+            return;
+        }
+        let text = self.entry.text();
+        let text = if text.trim().is_empty() {
+            String::new()
+        } else {
+            text
+        };
+        if *self.draft.borrow() == text {
+            return;
+        }
+        *self.draft.borrow_mut() = text.clone();
+        let proxy = self.proxy.clone();
+        if wait {
+            let _ = client::runtime().block_on(async move {
+                tokio::time::timeout(std::time::Duration::from_secs(2), proxy.set_draft(&text))
+                    .await
+            });
+            return;
+        }
+        glib::spawn_future_local(async move {
+            let _ = run(async move { proxy.set_draft(&text).await }).await;
+        });
+    }
+
     fn send(self: &Rc<Self>) {
         let body = self.entry.text().to_string();
         if body.trim().is_empty() {
@@ -3098,6 +3215,8 @@ impl ChatPage {
         }
         let mode = self.mode.borrow().clone();
         self.entry.set_text("");
+        // Sent: no longer a draft.
+        self.save_draft();
         *self.mode.borrow_mut() = Mode::New;
         self.mode_bar.set_visible(false);
         // Keep typing after tapping Send, as with Enter.
@@ -3339,7 +3458,7 @@ fn long_press_on_selection(
 }
 
 /// The share menu: a file always, a photo and video with a camera, audio
-/// with a microphone.
+/// with a microphone, and where you are.
 fn fill_attach_menu(menu: &gtk::gio::Menu, camera: bool, microphone: bool) {
     menu.remove_all();
     menu.append(Some(&gettext("Choose _File…")), Some("attach.file"));
@@ -3352,6 +3471,7 @@ fn fill_attach_menu(menu: &gtk::gio::Menu, camera: bool, microphone: bool) {
     if camera {
         menu.append(Some(&gettext("Record _Video…")), Some("attach.video"));
     }
+    menu.append(Some(&gettext("_Location…")), Some("attach.location"));
 }
 
 /// The clipboard's contents in one format, as bytes.

@@ -37,6 +37,9 @@ struct Entry {
     pinned: bool,
     /// The newest message's preview.
     preview_text: String,
+    /// What's being written here and not yet sent, shown in place of the
+    /// preview while the chat isn't on screen.
+    draft: String,
     /// The peer is typing: dots in place of the preview, unless the chat
     /// is on screen and shows them itself.
     typing: bool,
@@ -140,16 +143,16 @@ impl Window {
 
         let menu = gtk::gio::Menu::new();
         let main = gtk::gio::Menu::new();
-        main.append(Some("_Preferences"), Some("app.preferences"));
-        main.append(Some("_Accounts"), Some("app.accounts"));
-        main.append(Some("_About Piopio"), Some("app.about"));
+        main.append(Some(&gettext("_Preferences")), Some("app.preferences"));
+        main.append(Some(&gettext("_Accounts")), Some("app.accounts"));
+        main.append(Some(&gettext("_About Piopio")), Some("app.about"));
         menu.append_section(None, &main);
         let quit = gtk::gio::Menu::new();
-        quit.append(Some("_Quit"), Some("app.quit-fully"));
+        quit.append(Some(&gettext("_Quit")), Some("app.quit-fully"));
         menu.append_section(None, &quit);
         let new = gtk::gio::Menu::new();
-        new.append(Some("_New Chat…"), Some("app.new-chat"));
-        new.append(Some("_Join Group Chat…"), Some("app.join-room"));
+        new.append(Some(&gettext("_New Chat…")), Some("app.new-chat"));
+        new.append(Some(&gettext("_Join Group Chat…")), Some("app.join-room"));
         let header = adw::HeaderBar::new();
         header.pack_start(
             &gtk::MenuButton::builder()
@@ -243,10 +246,28 @@ impl Window {
             }
         });
         let weak = Rc::downgrade(&this);
-        this.split.connect_show_content_notify(move |_| {
+        this.split.connect_show_content_notify(move |split| {
             if let Some(this) = weak.upgrade() {
+                // Back to the list on a phone: the draft shows there now.
+                if split.is_collapsed()
+                    && !split.shows_content()
+                    && let Some((_, page)) = this.open.borrow().as_ref()
+                {
+                    page.save_draft();
+                }
                 this.read_open_conversation();
+                this.update_typing_rows();
             }
+        });
+        // Closing: what's being written is kept before the window goes.
+        let weak = Rc::downgrade(&this);
+        this.window.connect_close_request(move |_| {
+            if let Some(this) = weak.upgrade()
+                && let Some((_, page)) = this.open.borrow().as_ref()
+            {
+                page.save_draft_and_wait();
+            }
+            glib::Propagation::Proceed
         });
         let weak = Rc::downgrade(&this);
         this.split.connect_collapsed_notify(move |_| {
@@ -302,6 +323,9 @@ impl Window {
     /// one has them in its history or header.
     fn update_typing_rows(&self) {
         for (key, entry) in self.entries.borrow().iter() {
+            entry
+                .preview
+                .set_markup(&shown_preview(entry, self.on_screen(key)));
             let dots = entry.typing && !self.on_screen(key);
             entry
                 .preview_stack
@@ -801,6 +825,7 @@ impl Window {
                     kind: proxy.kind().await.unwrap_or_default(),
                     newest: proxy.get_messages("", 1).await?.into_iter().next(),
                     picture: proxy.avatar().await.unwrap_or_default(),
+                    draft: proxy.draft().await.unwrap_or_default(),
                 };
                 Ok::<_, zbus::Error>((proxy, summary))
             })
@@ -833,6 +858,7 @@ impl Window {
             kind,
             newest,
             picture,
+            draft,
         } = summary;
         let room = kind == "room";
 
@@ -938,11 +964,17 @@ impl Window {
                 last_activity: last,
                 pinned,
                 preview_text,
+                draft,
                 typing: false,
                 newest,
                 unread,
             },
         );
+        if let Some(entry) = self.entries.borrow().get(&key) {
+            entry
+                .preview
+                .set_markup(&shown_preview(entry, self.on_screen(&key)));
+        }
         store_sort_keys(&row, last, pinned);
         store_sort_name(&row, &title);
         self.list.invalidate_sort();
@@ -961,6 +993,7 @@ impl Window {
                 let pinned = proxy.receive_pinned_changed().await;
                 let muted = proxy.receive_muted_changed().await;
                 let typing = proxy.receive_peer_state_changed().await;
+                let draft = proxy.receive_draft_changed().await;
                 Some(futures_util::stream::select_all([
                     pinned
                         .filter_map(|c| async move { c.get().await.ok().map(RowEvent::Pinned) })
@@ -970,6 +1003,9 @@ impl Window {
                         .boxed(),
                     typing
                         .filter_map(|c| async move { c.get().await.ok().map(RowEvent::Typing) })
+                        .boxed(),
+                    draft
+                        .filter_map(|c| async move { c.get().await.ok().map(RowEvent::Draft) })
                         .boxed(),
                     picture
                         .filter_map(|c| async move { c.get().await.ok().map(RowEvent::Avatar) })
@@ -1016,7 +1052,9 @@ impl Window {
         match event {
             RowEvent::Message(m) => {
                 entry.preview_text = preview(&m, room);
-                entry.preview.set_markup(&entry.preview_text);
+                entry
+                    .preview
+                    .set_markup(&shown_preview(entry, self.on_screen(key)));
                 entry.typing = false;
                 entry.preview_stack.set_visible_child_name("preview");
                 entry.newest = Some(m);
@@ -1031,7 +1069,15 @@ impl Window {
                 }
                 newest.extend(changes);
                 entry.preview_text = preview(newest, room);
-                entry.preview.set_markup(&entry.preview_text);
+                entry
+                    .preview
+                    .set_markup(&shown_preview(entry, self.on_screen(key)));
+            }
+            RowEvent::Draft(draft) => {
+                entry.draft = draft;
+                entry
+                    .preview
+                    .set_markup(&shown_preview(entry, self.on_screen(key)));
             }
             RowEvent::Typing(state) => {
                 entry.typing = state == "composing";
@@ -1135,6 +1181,10 @@ impl Window {
             .find(|a| a.path.as_str() == account)
             .map(|a| a.jid.clone())
             .unwrap_or_default();
+        // What was being written in the chat we leave stays with it.
+        if let Some((_, old)) = self.open.borrow().as_ref() {
+            old.save_draft();
+        }
         let page = ChatPage::new(self, proxy, jid);
         self.split.set_content(Some(&page.page));
         self.split.set_show_content(true);
@@ -1156,6 +1206,7 @@ pub struct Summary {
     kind: String,
     newest: Option<Dict>,
     picture: String,
+    draft: String,
 }
 
 impl Summary {
@@ -1177,6 +1228,7 @@ impl Summary {
             kind: text(d, "kind"),
             newest: (!newest.is_empty()).then_some(newest),
             picture: text(d, "avatar"),
+            draft: text(d, "draft"),
         }
     }
 }
@@ -1192,6 +1244,7 @@ enum RowEvent {
     Pinned(bool),
     Muted(String),
     Typing(String),
+    Draft(String),
 }
 
 /// Shows a picture file in an avatar (or the initials when there's none).
@@ -1206,6 +1259,24 @@ fn text(dict: &Dict, key: &str) -> String {
     dict.get(key)
         .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
         .unwrap_or_default()
+}
+
+/// A row's line: the draft while there is one and the chat isn't on
+/// screen, else the newest message.
+fn shown_preview(entry: &Entry, on_screen: bool) -> String {
+    let draft = entry
+        .draft
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    if draft.is_empty() || on_screen {
+        return entry.preview_text.clone();
+    }
+    format!(
+        "<span weight=\"bold\">{}</span> {}",
+        glib::markup_escape_text(&gettext("Draft:")),
+        glib::markup_escape_text(draft)
+    )
 }
 
 /// The conversation list's line about the newest message, as Pango markup:

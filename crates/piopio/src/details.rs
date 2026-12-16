@@ -493,7 +493,7 @@ fn build(
                     "{peer} can no longer send you messages or see when you’re online, on any of your devices. They’re also removed from your contacts and this conversation is deleted. You can unblock them in Preferences."
                 )),
             );
-            ask.add_responses(&[("cancel", "_Cancel"), ("block", "_Block")]);
+            ask.add_responses(&[("cancel", &gettext("_Cancel")), ("block", &gettext("_Block"))]);
             ask.set_response_appearance("block", adw::ResponseAppearance::Destructive);
             let (c, dl, account) = (c.clone(), dialog.downgrade(), account.clone());
             let peer = peer.clone();
@@ -530,9 +530,9 @@ fn build(
     }
     let delete = gtk::Button::builder()
         .label(if d.room {
-            "_Leave and Delete…"
+            gettext("_Leave and Delete…")
         } else {
-            "_Delete Conversation…"
+            gettext("_Delete Conversation…")
         })
         .use_underline(true)
         .css_classes(["pill", "destructive-action"])

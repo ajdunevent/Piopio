@@ -35,8 +35,8 @@
   with links, phone numbers, and places you can open.
 - Big emoji when a message is only emoji, `/me` actions, and your name
   highlighted when someone mentions you.
-- Share files, photos, and videos, or take a photo or record a voice or
-  video message right from the chat. Pictures and animations show in the
+- Share files, photos, videos, and your location, or take a photo or
+  record a voice or video message right from the chat. Pictures and animations show in the
   conversation.
 - Group chats, including private encrypted ones, with admin functions.
 - Spell checking as you type.

@@ -57,6 +57,13 @@ difference, and OMEMO is on from the first message.
   contact's device over Jingle (XEP-0234, in-band bytestreams). Pasting a
   picture offers to send it. Pictures download by themselves and get
   thumbnails made by the daemon; animated GIF, APNG, and WebP play.
+- **Drafts:** what's being written is kept per conversation in the
+  daemon's store (a second after typing stops, on switching chats, and on
+  closing the window), restored to the box, and shown in the chat list.
+  They stay on the device; no XEP syncs drafts.
+- **Locations:** your own, from the desktop's Location portal (GeoClue),
+  sent as a `geo:` link as Conversations does; received ones show as a
+  card that opens in the maps app.
 - **Calls:** voice and video calls with anyone whose client speaks Jingle
   RTP (XEP-0167) with ICE and DTLS-SRTP, rung through Jingle Message
   Initiation (XEP-0353) so every device rings. The daemon does the

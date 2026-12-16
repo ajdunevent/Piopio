@@ -208,6 +208,10 @@ const SCHEMA: &[&str] = &[
     r#"
     ALTER TABLE rooms ADD COLUMN room_name TEXT NOT NULL DEFAULT '';
     "#,
+    // Version 14: what was being written and not yet sent.
+    r#"
+    ALTER TABLE conversations ADD COLUMN draft TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 /// How many replaced sessions are kept per device.
@@ -265,6 +269,9 @@ pub struct ConversationRow {
     pub send_receipts: String,
     pub notification_sound: String,
     pub override_quiet: bool,
+    /// Written and not yet sent. Saved on its own (set_draft), never by
+    /// update_conversation.
+    pub draft: String,
 }
 
 #[derive(Clone, Debug)]
@@ -638,6 +645,18 @@ impl Store {
                 conversation_from_row,
             )?;
             Ok((row, created))
+        })
+        .await
+    }
+
+    /// Keeps what was being written in a conversation, or forgets it ("").
+    pub async fn set_draft(&self, conversation: i64, draft: String) -> anyhow::Result<()> {
+        self.with(move |db| {
+            db.execute(
+                "UPDATE conversations SET draft = ?2 WHERE id = ?1",
+                params![conversation, draft],
+            )
+            .map(drop)
         })
         .await
     }
@@ -1597,7 +1616,7 @@ fn rank(state: &str) -> u8 {
 }
 
 const CONVERSATION_COLUMNS: &str = "id, account_id, peer, kind, pinned, muted, unread, last_activity, encryption_wanted, \
-     send_chat_states, send_receipts, notification_sound, override_quiet";
+     send_chat_states, send_receipts, notification_sound, override_quiet, draft";
 const MESSAGE_COLUMNS: &str = "id, origin_id, server_id, outgoing, sender, body, timestamp, state, \
      encryption, edited, retracted, reply_to, reply_to_sender, reply_preview";
 
@@ -1648,6 +1667,7 @@ fn conversation_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation
         send_receipts: r.get(10)?,
         notification_sound: r.get(11)?,
         override_quiet: r.get(12)?,
+        draft: r.get(13)?,
     })
 }
 
