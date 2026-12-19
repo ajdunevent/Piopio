@@ -6,7 +6,7 @@
   <name>Piopio</name>
   <summary>Chat over XMPP with end-to-end encryption</summary>
   <developer id="net.dunevent">
-    <name>AJ Dunevent</name>
+    <name>Piopio Contributors</name>
   </developer>
   <description>
     <p>
@@ -53,6 +53,13 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.1" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Credits Piopio’s contributors in About and the app’s store listing</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-16">
       <description>
         <ul>

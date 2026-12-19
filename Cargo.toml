@@ -3,12 +3,12 @@ resolver = "3"
 members = ["crates/piopio", "crates/piopio-call", "crates/piopio-daemon", "crates/piopio-dbus", "crates/piopio-omemo"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
 repository = "https://dev.dunevent.net/aj/Piopio"
-authors = ["AJ Dunevent"]
+authors = ["Piopio Contributors"]
 
 [workspace.dependencies]
 piopio-dbus = { path = "crates/piopio-dbus" }
