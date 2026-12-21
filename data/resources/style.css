@@ -69,6 +69,12 @@ button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-s
 .attachment-picture { border-radius: 8px; }
 .attachment { min-width: 200px; }
 
+/* Under the history, looking like a raised bottom bar (it isn't one:
+   bars move the window when dragged). */
+.composer-bar {
+  background-color: @headerbar_bg_color;
+  box-shadow: 0 -1px @headerbar_shade_color;
+}
 /* The box to write in, with Send attached, as in Sanctum's Assist. */
 .composer > .composer-box,
 .composer > button { min-height: 36px; }

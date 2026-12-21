@@ -2458,7 +2458,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "piopio"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "piopio-call"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "gstreamer",
@@ -2493,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "piopio-daemon"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2528,14 +2528,14 @@ dependencies = [
 
 [[package]]
 name = "piopio-dbus"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "zbus 5.13.2",
 ]
 
 [[package]]
 name = "piopio-omemo"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",

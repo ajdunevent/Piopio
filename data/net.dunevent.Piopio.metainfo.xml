@@ -53,6 +53,13 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.2" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Selecting text in the message box no longer moves or maximizes the window</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-19">
       <description>
         <ul>

@@ -330,6 +330,7 @@ impl ChatPage {
         row.append(&linked);
         let composer = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
+            .css_classes(["composer-bar"])
             .build();
         composer.append(&mode_bar);
         composer.append(&row);
@@ -399,9 +400,16 @@ impl ChatPage {
         view.add_top_bar(&header);
         view.add_top_bar(&search_bar);
         view.add_top_bar(&blocked_banner);
-        view.set_content(Some(&content));
-        view.add_bottom_bar(&composer);
-        view.set_bottom_bar_style(adw::ToolbarStyle::Raised);
+        // The box to write in goes under the history rather than in a
+        // bottom bar: bars are window handles, so pressing or dragging in
+        // the box could move or maximise the window instead of selecting.
+        content.set_vexpand(true);
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        body.append(&content);
+        body.append(&composer);
+        view.set_content(Some(&body));
         let page = adw::NavigationPage::new(&view, "Chat");
 
         let me = own_jid.clone();
@@ -3710,21 +3718,6 @@ impl Composer {
             .css_classes(["composer-box"])
             .build();
         overlay.add_overlay(&placeholder);
-        // The composer sits in the toolbar's bottom bar, which acts as a
-        // title bar: a double click there would maximise or restore the
-        // window. The text view selects the word on the first double press
-        // without claiming it, so claim it here, after the text view had
-        // its turn.
-        let double = gtk::GestureClick::builder()
-            .button(gtk::gdk::BUTTON_PRIMARY)
-            .propagation_phase(gtk::PropagationPhase::Bubble)
-            .build();
-        double.connect_pressed(|gesture, n_press, _, _| {
-            if n_press >= 2 {
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-            }
-        });
-        overlay.add_controller(double);
         let composer = Self {
             widget: overlay.upcast(),
             view,
