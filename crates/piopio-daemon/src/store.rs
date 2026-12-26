@@ -1756,7 +1756,7 @@ pub fn data_dir() -> PathBuf {
 
 /// Gets the database key from the keyring, creating it on first run.
 ///
-/// `$PIOPIO_DB_KEY` overrides the keyring; tests use it because CI has none.
+/// `$PIOPIO_DB_KEY` overrides the keyring; the tests set it.
 pub async fn database_key() -> anyhow::Result<String> {
     if let Ok(key) = std::env::var("PIOPIO_DB_KEY") {
         return Ok(key);

@@ -5,7 +5,7 @@
 local dir = "@DIR@"
 
 daemonize = false
--- CI runs as an ordinary user; containers often run as root.
+-- Containers often run as root.
 run_as_root = true
 prosody_user = "@USER@"
 pidfile = dir .. "/prosody.pid"

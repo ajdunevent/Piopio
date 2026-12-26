@@ -78,7 +78,11 @@ Building from source, translating, and the technical details are in
 The piopio was a New Zealand thrush, now extinct. The North Island piopio was
 named in te reo Māori after its call, a short, sharp whistle quickly repeated.
 
+## AI Disclaimer
+
+This project has relied extensively on AI-assisted development, primarily Anthropic's Claude (various models), under human direction and manual testing.
+
 ## License
 
 Piopio is free software under the GNU General Public License, version 3 or
-later. See [COPYING](COPYING).
+later. See [LICENSE](LICENSE).

@@ -30,8 +30,8 @@ difference, and OMEMO is on from the first message.
   catch-up from the server archive (MAM) after being offline, with fuller
   history and the whole roster on first setup; duplicates are dropped.
 - **OMEMO**, both versions, implemented in pure Rust in `piopio-omemo` and
-  checked in CI against python-oldmemo and python-twomemo in both
-  directions. The original version (`eu.siacs.conversations.axolotl`, what
+  checked against python-oldmemo and python-twomemo in both directions by
+  the scripts in `crates/piopio-omemo/tests/oracle`. The original version (`eu.siacs.conversations.axolotl`, what
   Conversations, Dino, Gajim, Monal, and Converse.js speak) is on by default
   whenever the other side has it. OMEMO 2 (`urn:xmpp:omemo:2`, with
   stanza content encryption) is used, in one-to-one and group chats, when
@@ -143,7 +143,7 @@ The login test against a real server is ignored unless asked for:
 
 ```sh
 PIOPIO_TEST_JID=... PIOPIO_TEST_PASSWORD=... \
-  cargo test -p piopio-daemon --test server -- --ignored
+  cargo test -p piopio-daemon --test server logs_in -- --ignored
 ```
 
 Set `PIOPIO_LOG=debug` for more daemon output.
@@ -158,4 +158,4 @@ move within the sentence.
 
 ## Licensing
 
-Piopio is GPL-3.0-or-later; see [COPYING](../COPYING).
+Piopio is GPL-3.0-or-later; see [LICENSE](../LICENSE).

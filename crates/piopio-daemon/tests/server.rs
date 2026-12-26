@@ -1,10 +1,7 @@
-//! Logs in to a real XMPP server with the test account.
-//!
-//! Ignored by default. CI runs it with `cargo test -- --ignored` when the
-//! PIOPIO_TEST_JID and PIOPIO_TEST_PASSWORD secrets are set. Locally:
+//! Logs in to a real XMPP server with the test account. Ignored by default.
 //!
 //!   PIOPIO_TEST_JID=... PIOPIO_TEST_PASSWORD=... \
-//!     cargo test -p piopio-daemon --test server -- --ignored
+//!     cargo test -p piopio-daemon --test server logs_in -- --ignored
 
 mod common;
 
@@ -54,8 +51,8 @@ async fn logs_in_to_the_test_server() {
 
 /// Joins the group chat named by PIOPIO_TEST_ROOM with the test account and
 /// bookmarks it, so the account stays a member and rejoins whenever it logs
-/// in. Run by hand (the "Join test room" workflow), not with the others:
-/// every run shows the account coming and going in the room.
+/// in. Run by hand, not with the others: every run shows the account coming
+/// and going in the room.
 #[tokio::test]
 #[ignore = "joins a real group chat; run by hand"]
 async fn joins_the_test_room() {

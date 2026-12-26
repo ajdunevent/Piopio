@@ -1,7 +1,7 @@
 # Development build of Piopio for the GNOME 51 runtime.
 #
 # Cargo downloads crates during the build (--share=network), which is fine for
-# local and CI builds. A Flathub manifest will instead vendor the crates with
+# development builds. A Flathub manifest will instead vendor the crates with
 # flatpak-cargo-generator.
 #
 #   flatpak-builder --user --install --force-clean build-dir build-aux/net.dunevent.Piopio.Devel.yml
