@@ -4,7 +4,9 @@
 <gresources>
   <gresource prefix="/net/dunevent/Piopio">
     <file>style.css</file>
-    <file>icons/scalable/actions/send-triangle-symbolic.svg</file>
+    <file>icons/scalable/actions/send-arrow-symbolic.svg</file>
+    <file>icons/scalable/status/padlock-closed-symbolic.svg</file>
+    <file>icons/scalable/status/padlock-exclamation-symbolic.svg</file>
     <file>icons/scalable/actions/replied-symbolic.svg</file>
     <file>icons/scalable/actions/replied-ours-symbolic.svg</file>
     <file>icons/scalable/status/message-delivered-symbolic.svg</file>

@@ -53,8 +53,6 @@ avatar { border-radius: 22%; }
 button.message-menu { opacity: 0.45; min-width: 24px; min-height: 24px; padding: 0; }
 button.message-menu:hover { opacity: 1; }
 /* Send: the padlock inside the triangle. */
-.send-lock.closed { color: @accent_bg_color; }
-.send-lock.open { color: #c01c28; }
 .message-unencrypted { color: @error_color; }
 .undecryptable { font-style: italic; opacity: 0.7; }
 .bubble .quote {
@@ -75,17 +73,18 @@ button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-s
   background-color: @headerbar_bg_color;
   box-shadow: 0 -1px @headerbar_shade_color;
 }
-/* The box to write in, with Send attached, as in Sanctum's Assist. */
-.composer > .composer-box,
-.composer > button { min-height: 36px; }
-/* The growing box looks like an entry, joined to Send. */
-.composer > .composer-box {
-  background-color: alpha(currentColor, 0.1);
-  border-radius: 6px 0 0 6px;
+/* The box to write in: one rounded box holding Share, the text, the lock
+   and a round Send. */
+.composer {
+  background-color: alpha(currentColor, 0.06);
+  border-radius: 22px;
+  padding: 4px;
 }
 .composer-box textview, .composer-box textview > text { background: none; }
-.composer > button.send { min-width: 42px; padding: 0; }
-.composer-button { min-width: 36px; min-height: 36px; }
+.composer-button, .composer > button.send { min-width: 36px; min-height: 36px; padding: 0; }
+/* The lock: quiet when encrypted. Unencrypted, its "!" takes the theme's warning color. */
+.composer .encryption.on { color: alpha(currentColor, 0.45); }
+.encryption-menu button label { font-weight: normal; }
 
 /* Calls. */
 .large-button { min-width: 56px; min-height: 56px; }

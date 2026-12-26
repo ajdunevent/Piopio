@@ -90,7 +90,9 @@ pub struct ChatPage {
     window: std::rc::Weak<Window>,
     own_jid: String,
     send: gtk::Button,
-    send_lock: gtk::Image,
+    /// Shows whether messages go encrypted; its menu switches it.
+    lock: gtk::MenuButton,
+    lock_menu: gtk::Box,
     title: HeaderTitle,
     /// The account this conversation belongs to (its object path).
     account: String,
@@ -269,50 +271,32 @@ impl ChatPage {
         mode_bar.append(&mode_cancel);
 
         let entry = Composer::new();
-        // A triangle pointing right with a padlock inside: closed (in the
-        // button's colour, as if cut out) when encrypted, open and red when
-        // not.
-        let triangle = gtk::Image::builder()
-            .icon_name("send-triangle-symbolic")
-            .pixel_size(34)
-            .build();
-        let send_lock = gtk::Image::builder()
-            .icon_name("changes-allow-symbolic")
-            .pixel_size(11)
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Center)
-            // Placed for the most even room between the padlock's outline
-            // and the triangle's edges: left of the icon's centre and a
-            // touch high, since the lock is wide at the bottom and the
-            // triangle narrows to the right.
-            .margin_start(6)
-            .margin_bottom(1)
-            .css_classes(["send-lock", "open"])
-            .build();
-        let send_icon = gtk::Overlay::builder()
-            .child(&triangle)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        send_icon.add_overlay(&send_lock);
+        // One rounded box: Share on the left, then the text, the lock (and
+        // its menu) and a round Send, which stay on the bottom line as the
+        // text grows.
         let send = gtk::Button::builder()
-            .child(&send_icon)
-            .tooltip_text(gettext("Send Unencrypted"))
-            .css_classes(["suggested-action", "send"])
+            .icon_name("send-arrow-symbolic")
+            .tooltip_text(gettext("Send"))
+            .sensitive(false)
+            .valign(gtk::Align::End)
+            .css_classes(["suggested-action", "circular", "send"])
             .build();
-        let linked = gtk::Box::builder()
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .css_classes(["linked", "composer"])
+        let lock_menu = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["encryption-menu"])
             .build();
-        linked.append(&entry.widget);
-        linked.append(&send);
-        let row = gtk::Box::builder()
-            .spacing(6)
-            .margin_start(6)
-            .margin_end(6)
-            .margin_top(6)
-            .margin_bottom(6)
+        let lock = gtk::MenuButton::builder()
+            .icon_name("padlock-closed-symbolic")
+            .tooltip_text(gettext("Encrypted"))
+            .direction(gtk::ArrowType::Up)
+            .popover(
+                &gtk::Popover::builder()
+                    .child(&lock_menu)
+                    .css_classes(["menu"])
+                    .build(),
+            )
+            .valign(gtk::Align::End)
+            .css_classes(["flat", "circular", "composer-button", "encryption", "on"])
             .build();
         // Photo and video only where there's a camera, audio only with a
         // microphone (filled in below).
@@ -324,20 +308,39 @@ impl ChatPage {
             .menu_model(&attach_menu)
             .direction(gtk::ArrowType::Up)
             .css_classes(["flat", "circular", "composer-button"])
-            .valign(gtk::Align::Center)
+            .valign(gtk::Align::End)
             .build();
-        row.append(&attach);
-        row.append(&linked);
+        let unified = gtk::Box::builder()
+            .spacing(2)
+            .hexpand(true)
+            .css_classes(["composer"])
+            .build();
+        unified.append(&attach);
+        unified.append(&entry.widget);
+        unified.append(&lock);
+        unified.append(&send);
+        let row = gtk::Box::builder()
+            .margin_start(8)
+            .margin_end(8)
+            .margin_top(8)
+            .margin_bottom(8)
+            .build();
+        row.append(&unified);
         let composer = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .css_classes(["composer-bar"])
             .build();
         composer.append(&mode_bar);
         composer.append(&row);
-        let composer = adw::Clamp::builder()
+        // The bar spans the conversation; the box in it stays readable.
+        let clamp = adw::Clamp::builder()
             .maximum_size(800)
             .child(&composer)
             .build();
+        let composer = gtk::Box::builder()
+            .css_classes(["composer-bar"])
+            .build();
+        clamp.set_hexpand(true);
+        composer.append(&clamp);
 
         let blocked_banner = adw::Banner::builder()
             .title(gettext(
@@ -426,7 +429,8 @@ impl ChatPage {
             window: Rc::downgrade(window),
             own_jid,
             send: send.clone(),
-            send_lock: send_lock.clone(),
+            lock: lock.clone(),
+            lock_menu: lock_menu.clone(),
             title: title.clone(),
             account,
             blocked_banner: blocked_banner.clone(),
@@ -492,6 +496,13 @@ impl ChatPage {
             {
                 this.typed(!text.is_empty());
                 this.draft_soon();
+            }
+        });
+        // Send only with something to send.
+        let weak = Rc::downgrade(&this);
+        entry.connect_changed(move |text| {
+            if let Some(this) = weak.upgrade() {
+                this.send.set_sensitive(!text.trim().is_empty());
             }
         });
         this.restore_draft();
@@ -1336,45 +1347,126 @@ impl ChatPage {
         }
     }
 
-    /// Keeps the send button and the composer's hint in step with
-    /// Encryption.
+    /// Keeps the lock and its menu in step with Encryption (what new
+    /// messages get) and EncryptionWanted (the setting).
     fn follow_encryption(self: &Rc<Self>) {
         let changes = {
             let proxy = self.proxy.clone();
             client::forward(move || async move {
-                let later = proxy.receive_encryption_changed().await;
-                let first = proxy.encryption().await.unwrap_or_default();
+                let encryption = proxy.receive_encryption_changed().await.map(|_| ());
+                let wanted = proxy.receive_encryption_wanted_changed().await.map(|_| ());
                 Some(
-                    futures_util::stream::once(async move { first })
-                        .chain(later.filter_map(|c| async move { c.get().await.ok() })),
+                    futures_util::stream::once(async {})
+                        .chain(futures_util::stream::select(encryption, wanted))
+                        .then(move |()| {
+                            let proxy = proxy.clone();
+                            async move {
+                                (
+                                    proxy.encryption().await.unwrap_or_default(),
+                                    proxy.encryption_wanted().await.unwrap_or(true),
+                                )
+                            }
+                        }),
                 )
             })
         };
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            while let Ok(encryption) = changes.recv().await {
+            while let Ok((encryption, wanted)) = changes.recv().await {
                 let Some(this) = weak.upgrade() else { break };
                 let encrypted = encryption == "omemo" || encryption == "omemo2";
-                if encrypted {
-                    this.send_lock
-                        .set_icon_name(Some("changes-prevent-symbolic"));
-                    this.send_lock.set_css_classes(&["send-lock", "closed"]);
-                    this.send.set_tooltip_text(Some(&gettext("Send Encrypted")));
-                    this.send.set_css_classes(&["suggested-action", "send"]);
-                } else {
-                    this.send_lock.set_icon_name(Some("changes-allow-symbolic"));
-                    this.send_lock.set_css_classes(&["send-lock", "open"]);
-                    this.send
-                        .set_tooltip_text(Some(&gettext("Send Unencrypted")));
-                    this.send.set_css_classes(&["suggested-action", "send"]);
-                }
-                this.entry.set_placeholder_text(Some(&if encrypted {
-                    gettext("Encrypted Message")
-                } else {
-                    gettext("Unencrypted Message")
-                }));
+                this.show_encryption(encrypted, wanted);
             }
         });
+    }
+
+    fn show_encryption(self: &Rc<Self>, encrypted: bool, wanted: bool) {
+        // Encrypted is the usual case: a quiet lock. Not encrypted: a red
+        // open lock with an exclamation mark.
+        if encrypted {
+            self.lock.set_icon_name("padlock-closed-symbolic");
+            self.lock.set_tooltip_text(Some(&gettext("Encrypted")));
+            self.lock
+                .set_css_classes(&["flat", "circular", "composer-button", "encryption", "on"]);
+        } else {
+            self.lock.set_icon_name(UNENCRYPTED_ICON);
+            self.lock.set_tooltip_text(Some(&gettext("Not Encrypted")));
+            self.lock
+                .set_css_classes(&["flat", "circular", "composer-button", "encryption", "off"]);
+        }
+        while let Some(child) = self.lock_menu.first_child() {
+            self.lock_menu.remove(&child);
+        }
+        if !encrypted && wanted {
+            // Wanted but not possible: say why instead of offering a choice.
+            let why = if self.is_room.get() {
+                gettext("Only private group chats can be encrypted. Everyone in this one can read messages without a key.")
+            } else {
+                gettext("Their apps don’t support OMEMO, so messages can’t be encrypted.")
+            };
+            let note = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(6)
+                .margin_start(10)
+                .margin_end(10)
+                .margin_top(8)
+                .margin_bottom(8)
+                .width_request(240)
+                .build();
+            note.append(
+                &gtk::Label::builder()
+                    .label(gettext("Not Encrypted"))
+                    .xalign(0.0)
+                    .css_classes(["heading"])
+                    .build(),
+            );
+            note.append(
+                &gtk::Label::builder()
+                    .label(why)
+                    .xalign(0.0)
+                    .wrap(true)
+                    .max_width_chars(30)
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
+            self.lock_menu.append(&note);
+            return;
+        }
+        for (on, label, icon) in [
+            (true, gettext("Encrypted"), "padlock-closed-symbolic"),
+            (false, gettext("Not Encrypted"), UNENCRYPTED_ICON),
+        ] {
+            let content = gtk::Box::builder().spacing(10).build();
+            let image = gtk::Image::from_icon_name(icon);
+            if !on {
+                image.add_css_class("error");
+            }
+            content.append(&image);
+            content.append(
+                &gtk::Label::builder()
+                    .label(&label)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .build(),
+            );
+            let check = gtk::Image::from_icon_name("object-select-symbolic");
+            check.set_opacity(if on == wanted { 1.0 } else { 0.0 });
+            content.append(&check);
+            let item = gtk::Button::builder()
+                .child(&content)
+                .css_classes(["flat"])
+                .build();
+            let weak = Rc::downgrade(self);
+            item.connect_clicked(move |_| {
+                let Some(this) = weak.upgrade() else { return };
+                this.lock.popdown();
+                let proxy = this.proxy.clone();
+                glib::spawn_future_local(async move {
+                    let _ = run(async move { proxy.set_encryption_wanted(on).await }).await;
+                });
+            });
+            self.lock_menu.append(&item);
+        }
     }
 
     fn connect_search(self: &Rc<Self>) {
@@ -3140,6 +3232,11 @@ impl ChatPage {
         });
     }
 
+    /// On a phone the box grows less before it scrolls.
+    pub fn set_narrow(&self, narrow: bool) {
+        self.entry.set_narrow(narrow);
+    }
+
     /// Puts the conversation's draft back in the box, unless something is
     /// already being written there.
     fn restore_draft(self: &Rc<Self>) {
@@ -3657,13 +3754,21 @@ struct Composer {
     widget: gtk::Widget,
     view: gtk::TextView,
     placeholder: gtk::Label,
+    scroller: gtk::ScrolledWindow,
+    /// How many lines the box grows to before it scrolls: fewer on a phone.
+    max_lines: Rc<Cell<i32>>,
     /// Underlines misspelt words and offers corrections in the context
     /// menu. Kept here so it lives as long as the box.
     _spelling: libspelling::TextBufferAdapter,
 }
 
+/// The lock shown when messages go out unencrypted.
+const UNENCRYPTED_ICON: &str = "padlock-exclamation-symbolic";
+
 impl Composer {
-    const MAX_HEIGHT: i32 = 180;
+    /// Lines before the box scrolls, on a desktop and on a phone.
+    const DESKTOP_LINES: i32 = 10;
+    const PHONE_LINES: i32 = 6;
 
     fn new() -> Self {
         // A GtkSourceView buffer only because libspelling needs one: no
@@ -3687,8 +3792,8 @@ impl Composer {
             .input_hints(gtk::InputHints::SPELLCHECK | gtk::InputHints::EMOJI)
             .top_margin(8)
             .bottom_margin(8)
-            .left_margin(10)
-            .right_margin(10)
+            .left_margin(6)
+            .right_margin(6)
             .css_classes(["composer-text"])
             .extra_menu(&spelling.menu_model())
             .build();
@@ -3698,7 +3803,6 @@ impl Composer {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::External)
             .propagate_natural_height(true)
-            .max_content_height(Self::MAX_HEIGHT)
             .hexpand(true)
             .child(&view)
             .build();
@@ -3707,7 +3811,7 @@ impl Composer {
             .xalign(0.0)
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Start)
-            .margin_start(11)
+            .margin_start(7)
             .margin_top(8)
             .can_target(false)
             .css_classes(["dim-label"])
@@ -3722,25 +3826,46 @@ impl Composer {
             widget: overlay.upcast(),
             view,
             placeholder,
+            scroller,
+            max_lines: Rc::new(Cell::new(Self::DESKTOP_LINES)),
             _spelling: spelling,
         };
         let placeholder = composer.placeholder.clone();
-        // No scrollbar until the text outgrows the box: even unused, it
-        // makes the box taller than one line.
-        let (view, s) = (composer.view.clone(), scroller.clone());
+        let this = composer.clone();
         composer.view.buffer().connect_changed(move |b| {
             placeholder.set_visible(b.char_count() == 0);
-            let (view, s) = (view.clone(), s.clone());
-            glib::idle_add_local_once(move || {
-                let (_, natural, _, _) = view.measure(gtk::Orientation::Vertical, view.width());
-                s.set_vscrollbar_policy(if natural > Self::MAX_HEIGHT {
-                    gtk::PolicyType::Automatic
-                } else {
-                    gtk::PolicyType::External
-                });
-            });
+            let this = this.clone();
+            glib::idle_add_local_once(move || this.fit());
         });
+        composer.fit();
         composer
+    }
+
+    /// Phone or desktop: how far the box grows before it scrolls.
+    fn set_narrow(&self, narrow: bool) {
+        self.max_lines.set(if narrow {
+            Self::PHONE_LINES
+        } else {
+            Self::DESKTOP_LINES
+        });
+        self.fit();
+    }
+
+    /// Grows the box with the text up to its lines, then scrolls; no
+    /// scrollbar until then, since even unused it makes the box taller.
+    fn fit(&self) {
+        let (_, line) = self.view.create_pango_layout(Some("X")).pixel_size();
+        let line = if line > 0 { line } else { 20 };
+        let most = line * self.max_lines.get() + self.view.top_margin() + self.view.bottom_margin();
+        self.scroller.set_max_content_height(most);
+        let (_, natural, _, _) = self
+            .view
+            .measure(gtk::Orientation::Vertical, self.view.width());
+        self.scroller.set_vscrollbar_policy(if natural > most {
+            gtk::PolicyType::Automatic
+        } else {
+            gtk::PolicyType::External
+        });
     }
 
     fn text(&self) -> String {
@@ -3767,10 +3892,6 @@ impl Composer {
         }
         buffer.insert_at_cursor(lines);
         self.view.scroll_mark_onscreen(&buffer.get_insert());
-    }
-
-    fn set_placeholder_text(&self, text: Option<&str>) {
-        self.placeholder.set_label(text.unwrap_or(""));
     }
 
     fn grab_focus(&self) {

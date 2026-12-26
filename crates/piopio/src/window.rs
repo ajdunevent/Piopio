@@ -274,6 +274,14 @@ impl Window {
             glib::Propagation::Proceed
         });
         let weak = Rc::downgrade(&this);
+        this.split.connect_collapsed_notify(move |split| {
+            if let Some(this) = weak.upgrade()
+                && let Some((_, page)) = this.open.borrow().as_ref()
+            {
+                page.set_narrow(split.is_collapsed());
+            }
+        });
+        let weak = Rc::downgrade(&this);
         this.split.connect_collapsed_notify(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.update_typing_rows();
@@ -1246,6 +1254,7 @@ impl Window {
             old.save_draft();
         }
         let page = ChatPage::new(self, proxy, jid);
+        page.set_narrow(self.split.is_collapsed());
         self.split.set_content(Some(&page.page));
         self.split.set_show_content(true);
         if let Some(entry) = self.entries.borrow().get(path) {

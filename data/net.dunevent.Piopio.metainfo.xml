@@ -53,6 +53,15 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.4" date="2026-12-26">
+      <description>
+        <ul>
+          <li>A new app icon: a piopio’s head in a speech bubble</li>
+          <li>A redesigned message box, with a round send button and a lock that shows whether messages are encrypted and switches it</li>
+          <li>The message box grows to ten lines, or six on a phone, before it scrolls</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.3" date="2026-12-25">
       <description>
         <ul>

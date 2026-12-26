@@ -1,39 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- Piopio app icon: a North Island piopio (Turnagra tanagra) as a chat
-       bubble. Its body is a slight squircle whose bottom-left corner is the
-       bubble's tail; grey head, brown body, rufous tail, tan belly, facing
-       right with its bill pointing down. -->
+  <!-- Piopio app icon: a North Island piopio's head in a speech bubble.
+       Charcoal head with a darker crown, pale eye, heavy black bill and
+       white throat, after the real bird, tipped up slightly; the bubble is
+       purple, lighter at the top. -->
   <defs>
-    <path id="shape" d="M14 58 C14 26 32 8 64 8 C96 8 114 26 114 58 C114 90 96 108 64 108 L14 108 Z"/>
-    <clipPath id="clip"><use href="#shape"/></clipPath>
-    <!-- head (grey), body (brown), tail (rufous) -->
-    <linearGradient id="length" gradientUnits="userSpaceOnUse" x1="84" y1="10" x2="14" y2="108">
-      <stop offset="0" stop-color="#4e5052"/>
-      <stop offset="0.2" stop-color="#4e5052"/>
-      <stop offset="0.36" stop-color="#6f5d3f"/>
-      <stop offset="0.72" stop-color="#6f5d3f"/>
-      <stop offset="0.88" stop-color="#c34a1c"/>
-      <stop offset="1" stop-color="#c34a1c"/>
-    </linearGradient>
+    <path id="b" d="M38 10 H90 C107 10 120 23 120 40 V72 C120 89 107 102 90 102 H44 L20 118 L25 100 C14 95 8 84 8 72 V40 C8 23 21 10 38 10 Z"/>
+    <clipPath id="bc"><use href="#b"/></clipPath>
+    <clipPath id="hc"><circle cx="38" cy="54" r="23"/></clipPath>
+    <linearGradient id="g" x1="0" y1="10" x2="0" y2="118" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f0b3f5"/><stop offset="1" stop-color="#c061cb"/></linearGradient>
+    <linearGradient id="hl" x1="0" y1="10" x2="0" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
   </defs>
-  <!-- centred on the canvas -->
-  <g transform="translate(0 6)">
-    <!-- the far leg, from mid-belly, behind the body -->
-    <path d="M101 88 H112.5 M112.5 84.5 V91.5" stroke="#c19a1c" stroke-width="4" stroke-linecap="round" fill="none"/>
-    <g clip-path="url(#clip)">
-      <rect width="128" height="128" fill="url(#length)"/>
+  <use href="#b" fill="#9141ac" transform="translate(0 6)"/>
+  <use href="#b" fill="url(#g)"/>
+  <use href="#b" fill="none" stroke="url(#hl)" stroke-width="4" clip-path="url(#bc)"/>
+  <g transform="translate(3 5)" opacity="0.45"><g transform="translate(50 58) rotate(-15) scale(1.25) translate(-38 -54)" fill="#9141ac"><circle cx="38" cy="54" r="23"/><path d="M57 43.5 Q70 43.5 78.5 50 Q81.5 53.5 78 55 L57 61 Z"/></g></g>
+  <g transform="translate(50 58) rotate(-15) scale(1.25) translate(-38 -54)">
+    <g clip-path="url(#hc)">
+      <rect x="10" y="26" width="60" height="60" fill="#5e5c64"/>
+      <circle cx="33" cy="33" r="24" fill="#504f56"/>
+      <ellipse cx="52" cy="75" rx="15" ry="9" transform="rotate(-20 52 75)" fill="#f6f5f4"/>
+      
     </g>
-    <!-- light tan belly: from under the bill round to about half past five -->
-    <path clip-path="url(#clip)" d="M117 45 L128 40 V128 H74 L76.5 110 C80 88 88 68 117 45 Z" fill="#dcc79c"/>
-    <!-- the near leg, a sixth of the way up, in front of the body -->
-    <path d="M91 99.5 H101.5 M101.5 96 V103" stroke="#c19a1c" stroke-width="4" stroke-linecap="round" fill="none"/>
-    <!-- wing -->
-    <path d="M30 62 Q56 56 70 82 Q58 100 34 92 Q22 78 30 62 Z" fill="#4a3520"/>
-    <!-- yellow eye -->
-    <circle cx="88" cy="40" r="9" fill="#f8e45c"/>
-    <circle cx="89.5" cy="40" r="4.5" fill="#241f31"/>
-    <!-- bill, pointing down, seen at an angle: a V whose right side is
-         taller and steeper, the two tops joined by a gentle curve -->
-    <path d="M104.5 50.5 Q108.5 45.5 112.8 47 L111.2 59.5 Z" fill="#2c2d2e" stroke="#2c2d2e" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M57 43.5 Q70 43.5 78.5 50 Q81.5 53.5 78 55 Q77.5 53.5 75 53.5 L57 54 Z" fill="#241f31"/>
+    <path d="M57 54 L75 53.5 Q67 59 57 61 Z" fill="#3d3846"/>
+    <path d="M60 45.5 Q70 46 77 50.5" fill="none" stroke="#77767b" stroke-width="1" stroke-linecap="round"/>
+    <circle cx="45" cy="47" r="5.6" fill="#deddda"/>
+    <circle cx="45" cy="47" r="4.6" fill="#d8d3a4"/>
+    <circle cx="45.4" cy="47" r="2.4" fill="#1a1a1e"/>
+    <circle cx="46.4" cy="46" r="1" fill="#fff"/>
   </g>
 </svg>
