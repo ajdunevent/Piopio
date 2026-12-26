@@ -57,6 +57,9 @@ pub struct CallState {
     initiated: bool,
     /// The user answered (incoming).
     answered: bool,
+    /// Counts as work in progress until the call is gone: no update
+    /// restarts the service in the middle of it.
+    _busy: crate::busy::Busy,
     /// Our candidates (by media line) that arrived before they could be sent.
     queued: Vec<(u32, sdp::Candidate)>,
 }
@@ -114,6 +117,7 @@ async fn new_call(
         initiated: false,
         answered: false,
         queued: vec![],
+        _busy: crate::busy::Busy::start("a call"),
     }));
     session
         .calls
@@ -143,6 +147,11 @@ pub async fn start(
 ) -> anyhow::Result<OwnedObjectPath> {
     if !session.is_online() {
         anyhow::bail!("not connected");
+    }
+    if crate::busy::handing_over() {
+        anyhow::bail!(crate::i18n::gettext(
+            "Piopio is restarting after an update; try again in a moment"
+        ));
     }
     let sid = new_id();
     let call = new_call(

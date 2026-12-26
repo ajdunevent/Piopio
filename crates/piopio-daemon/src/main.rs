@@ -10,6 +10,7 @@ mod animated;
 mod avatars;
 mod background;
 mod blocking;
+mod busy;
 mod connect;
 mod csi;
 mod daemon;
@@ -33,6 +34,7 @@ mod roster;
 mod session;
 mod settings;
 mod store;
+mod update;
 mod wake;
 
 use std::sync::Arc;
@@ -66,7 +68,14 @@ async fn main() -> anyhow::Result<()> {
     // The object server first: until the objects are there, calls get an
     // error at once (which callers retry) instead of no answer at all.
     let _ = connection.object_server();
-    if let Err(e) = connection
+    // Started by an older version making way (update.rs): wait in line for
+    // the name while it finishes and lets go, rather than giving up.
+    let replacing = std::env::args().any(|a| a == "--replace");
+    if replacing {
+        if !take_over(&connection).await? {
+            return Ok(());
+        }
+    } else if let Err(e) = connection
         .request_name_with_flags(
             DAEMON_BUS_NAME,
             zbus::fdo::RequestNameFlags::DoNotQueue.into(),
@@ -140,6 +149,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     tokio::spawn(wake::watch(accounts.clone()));
+    tokio::spawn(update::watch(connection.clone(), quit_tx.clone()));
     tokio::spawn(background::keep_status(
         connection.clone(),
         store.clone(),
@@ -168,4 +178,42 @@ async fn main() -> anyhow::Result<()> {
     accounts.lock().await.stop_all().await;
     drop(lock);
     Ok(())
+}
+
+/// Queues for the bus name and waits until the older service has let go
+/// of it: false if it doesn't within a minute (it stayed, busy), and then
+/// leaves the queue.
+async fn take_over(connection: &zbus::Connection) -> anyhow::Result<bool> {
+    use futures_util::StreamExt;
+    let bus = zbus::fdo::DBusProxy::new(connection).await?;
+    let mut acquired = bus.receive_name_acquired().await?;
+    let reply = connection
+        .request_name_with_flags(
+            DAEMON_BUS_NAME,
+            enumflags2::BitFlags::<zbus::fdo::RequestNameFlags>::empty(),
+        )
+        .await?;
+    if reply == zbus::fdo::RequestNameReply::PrimaryOwner {
+        return Ok(true);
+    }
+    tracing::info!("waiting for the older version to hand over");
+    let wait = async {
+        while let Some(signal) = acquired.next().await {
+            if signal.args().is_ok_and(|a| a.name() == DAEMON_BUS_NAME) {
+                return true;
+            }
+        }
+        false
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(60), wait).await {
+        Ok(true) => {
+            tracing::info!("took over from the older version");
+            Ok(true)
+        }
+        _ => {
+            tracing::info!("the older version stayed; leaving it be");
+            let _ = connection.release_name(DAEMON_BUS_NAME).await;
+            Ok(false)
+        }
+    }
 }

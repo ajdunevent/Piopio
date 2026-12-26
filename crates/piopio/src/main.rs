@@ -18,6 +18,7 @@ mod i18n;
 mod location;
 mod members;
 mod prefs;
+mod service_link;
 mod styling;
 mod timefmt;
 mod window;

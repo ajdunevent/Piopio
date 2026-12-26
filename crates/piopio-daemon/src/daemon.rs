@@ -57,9 +57,11 @@ impl Accounts {
     }
 
     /// Disconnects every account cleanly.
+    /// Disconnects every account as the service exits. Their objects stay
+    /// until the process ends, so a window doesn't see them removed.
     pub async fn stop_all(&mut self) {
         for (_, account) in self.by_jid.drain() {
-            account.stop().await;
+            account.disconnect().await;
         }
     }
 }
@@ -312,6 +314,24 @@ impl Daemon {
     ) -> zbus::fdo::Result<()> {
         access::check(&header)?;
         crate::activity::set_viewing(conversation);
+        Ok(())
+    }
+
+    /// This service's build: version and commit (see `build_id`).
+    #[zbus(property)]
+    fn version(&self) -> String {
+        piopio_dbus::build_id(env!("CARGO_PKG_VERSION"), env!("PIOPIO_COMMIT"))
+    }
+
+    /// Makes way for the newest installed version once nothing would be cut
+    /// short: the window asks when it finds an older service than itself.
+    async fn replace_when_safe(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> zbus::fdo::Result<()> {
+        access::check(&header)?;
+        crate::update::replace_when_safe(connection.clone(), self.quit.clone());
         Ok(())
     }
 

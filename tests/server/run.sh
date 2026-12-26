@@ -16,7 +16,7 @@ mkdir -p "$PIOPIO_TEST_SERVER_DIR/data" "$PIOPIO_TEST_SERVER_DIR/certs"
 sed -e "s|@DIR@|$PIOPIO_TEST_SERVER_DIR|g" -e "s|@USER@|$USER|g" \
     "$here/prosody.cfg.lua" >"$cfg"
 
-for user in alice bob carol dave erin frank grace heidi ivan judy kim leo mia nora owen pat quinn rae sam tess uma vera wade xena yuri zoe abe bea cal dot fay gus hal ivy jon kai lou max ned oli pia ray sue; do
+for user in alice bob carol dave erin frank grace heidi ivan judy kim leo mia nora owen pat quinn rae sam tess uma vera wade xena yuri zoe abe bea cal dot fay gus hal ivy jon kai lou max ned oli pia ray sue tom una; do
     if ! out=$(prosodyctl --config "$cfg" register "$user" localhost password 2>&1); then
         echo "Could not create $user@localhost:" >&2
         echo "$out" >&2

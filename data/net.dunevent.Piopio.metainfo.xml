@@ -53,6 +53,14 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.3" date="2026-12-25">
+      <description>
+        <ul>
+          <li>After an update, Piopio’s background service restarts as the new version by itself, once no call, message, or file is in progress</li>
+          <li>Messages left unsent when the service stopped are sent when it starts again</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-21">
       <description>
         <ul>

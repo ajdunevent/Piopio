@@ -2458,7 +2458,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "piopio"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "piopio-call"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "gstreamer",
@@ -2493,11 +2493,12 @@ dependencies = [
 
 [[package]]
 name = "piopio-daemon"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
  "base64 0.22.1",
+ "enumflags2",
  "futures-util",
  "getrandom 0.3.4",
  "gettext-rs",
@@ -2512,6 +2513,7 @@ dependencies = [
  "piopio-omemo",
  "reqwest",
  "rusqlite",
+ "rustix",
  "rustls",
  "sasl",
  "serde",
@@ -2528,14 +2530,14 @@ dependencies = [
 
 [[package]]
 name = "piopio-dbus"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "zbus 5.13.2",
 ]
 
 [[package]]
 name = "piopio-omemo"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",

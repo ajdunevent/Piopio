@@ -281,9 +281,14 @@ pub async fn received(session: &Session, conversation: i64, row: &MessageRow, ur
         hidden: None,
     };
     save(session, conversation, &a).await;
-    if let Some(limit) = auto_download_limit() {
+    if let Some(limit) = auto_download_limit()
+        && let Some(busy) = crate::busy::Busy::try_start("downloading a file")
+    {
         let session = session.clone();
-        tokio::spawn(async move { download(&session, conversation, a, limit).await });
+        tokio::spawn(async move {
+            let _busy = busy;
+            download(&session, conversation, a, limit).await
+        });
     }
 }
 

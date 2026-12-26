@@ -1375,6 +1375,7 @@ pub async fn catch_up(session: &Session) {
     if !session.features.server_has(crate::features::MAM) {
         tracing::info!("the server keeps no message archive");
         session.caught_up.store(true, Ordering::SeqCst);
+        resend_pending(session).await;
         return;
     }
     let last = session
@@ -1488,6 +1489,125 @@ pub async fn catch_up(session: &Session) {
     }
     session.caught_up.store(true, Ordering::SeqCst);
     tracing::info!(jid = %session.jid, "caught up with the archive");
+    resend_pending(session).await;
+}
+
+/// How far back unsent messages are still sent: a handover takes seconds,
+/// and a message from long ago shouldn't turn up out of the blue.
+const RESEND_WITHIN_MS: i64 = 10 * 60 * 1000;
+
+/// Sends our text messages that a stopped service left pending (a handover
+/// to a newer version leaves new ones for us), once per account per run.
+async fn resend_pending(session: &Session) {
+    static DONE: std::sync::Mutex<Option<std::collections::HashSet<i64>>> =
+        std::sync::Mutex::new(None);
+    if !DONE
+        .lock()
+        .expect("lock")
+        .get_or_insert_default()
+        .insert(session.account_id)
+    {
+        return;
+    }
+    let since = now_ms() - RESEND_WITHIN_MS;
+    let Ok(pending) = session
+        .store
+        .pending_outgoing(session.account_id, since)
+        .await
+    else {
+        return;
+    };
+    for (conversation, row) in pending {
+        let Ok(peer) = conversation.peer.parse::<BareJid>() else {
+            continue;
+        };
+        let room = conversation.kind == "room";
+        if room {
+            // Rooms rejoin after catching up: wait a little for it.
+            let mut joined = false;
+            for _ in 0..60 {
+                if session
+                    .rooms
+                    .get(peer.as_str())
+                    .await
+                    .is_some_and(|l| l.state == "joined")
+                {
+                    joined = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            if !joined {
+                continue;
+            }
+        }
+        tracing::info!(
+            conversation = conversation.id,
+            "sending a message left unsent"
+        );
+        let kind = if room {
+            MessageType::Groupchat
+        } else {
+            MessageType::Chat
+        };
+        let wanted = if room {
+            crate::omemo::conversation_encryption(
+                session,
+                peer.as_str(),
+                conversation.encryption_wanted,
+            )
+            .await
+                != "none"
+        } else {
+            conversation.encryption_wanted
+        };
+        let (extra, wire_body) = if row.reply_to.is_empty() {
+            (vec![], row.body.clone())
+        } else {
+            rich::reply_elements(
+                &row.reply_to,
+                &row.reply_to_sender,
+                &row.reply_preview,
+                &row.body,
+            )
+        };
+        let busy = crate::busy::Busy::start("sending a message");
+        let (s, conversation_id, message_id, origin_id, encryption) = (
+            session.clone(),
+            conversation.id,
+            row.id,
+            row.origin_id.clone(),
+            row.encryption.clone(),
+        );
+        let queue_key = peer.to_string();
+        session.queue_outgoing(
+            &queue_key,
+            Box::pin(async move {
+                let _busy = busy;
+                let (new_state, used) = deliver(
+                    &s, &peer, kind, wanted, &origin_id, &wire_body, extra, !room,
+                )
+                .await;
+                if used != encryption
+                    && let Ok(true) = s
+                        .store
+                        .set_message_encryption(conversation_id, origin_id.clone(), used)
+                        .await
+                {
+                    let changes = HashMap::from([("encryption", Value::from(used))]);
+                    emit_changed(&s, conversation_id, message_id, changes).await;
+                }
+                if let Ok(Some(row)) = s
+                    .store
+                    .advance_state(conversation_id, origin_id, new_state)
+                    .await
+                {
+                    let changes = HashMap::from([("state", Value::from(row.state))]);
+                    emit_changed(&s, conversation_id, message_id, changes).await;
+                }
+            }),
+        );
+    }
 }
 
 /// Sends a chat message carrying `body`, encrypted when OMEMO applies, plus
@@ -2249,10 +2369,17 @@ impl ConversationObject {
         let kind = self.message_type();
         let tracked = !self.is_room();
         let message_id = row.id;
+        // Handing over to a newer version: the message stays pending, and
+        // the next service sends it (resend_pending).
+        let Some(busy) = crate::busy::Busy::try_start("sending a message") else {
+            tracing::info!("restarting: leaving the message for the next service");
+            return Ok(row.id.to_string());
+        };
         let queue = self.session.clone();
         queue.queue_outgoing(
             self.row.peer.as_str(),
             Box::pin(async move {
+                let _busy = busy;
                 let (new_state, used) = deliver(
                     &session, &peer, kind, wanted, &origin_id, &wire_body, extra, tracked,
                 )
@@ -2291,6 +2418,8 @@ impl ConversationObject {
         options: HashMap<&str, Value<'_>>,
     ) -> zbus::fdo::Result<String> {
         access::check(&header)?;
+        let busy =
+            crate::busy::Busy::try_start("sending a file").ok_or_else(crate::busy::restarting)?;
         let compress = matches!(options.get("compress"), Some(Value::Bool(true)));
         let peer = self.valid_peer()?;
         self.check_joined().await?;
@@ -2396,6 +2525,7 @@ impl ConversationObject {
         let wanted = self.wants_encryption().await;
         let message_id = row.id;
         tokio::spawn(async move {
+            let _busy = busy;
             let (path, thumbnail) =
                 crate::files::keep_own_copy(message_id, &name, &mime, data.clone())
                     .await
@@ -2502,9 +2632,12 @@ impl ConversationObject {
         if a.state == crate::files::state::FAILED {
             a.state = crate::files::state::REMOTE.into();
         }
+        let busy = crate::busy::Busy::try_start("downloading a file")
+            .ok_or_else(crate::busy::restarting)?;
         let session = self.session.clone();
         let conversation = self.row.id;
         tokio::spawn(async move {
+            let _busy = busy;
             crate::files::download(&session, conversation, a, crate::files::MAX_FILE).await
         });
         Ok(())
@@ -2532,6 +2665,7 @@ impl ConversationObject {
         body: &str,
     ) -> zbus::fdo::Result<()> {
         access::check(&header)?;
+        crate::busy::refuse_while_handing_over()?;
         if body.trim().is_empty() {
             return Err(zbus::fdo::Error::InvalidArgs(gettext(
                 "a correction can't be empty; retract the message instead",
@@ -2594,6 +2728,7 @@ impl ConversationObject {
         emojis: Vec<String>,
     ) -> zbus::fdo::Result<()> {
         access::check(&header)?;
+        crate::busy::refuse_while_handing_over()?;
         let peer = self.valid_peer()?;
         self.check_joined().await?;
         let target = self.target(id).await?;
@@ -2659,6 +2794,7 @@ impl ConversationObject {
         id: &str,
     ) -> zbus::fdo::Result<()> {
         access::check(&header)?;
+        crate::busy::refuse_while_handing_over()?;
         let peer = self.valid_peer()?;
         self.check_joined().await?;
         let target = self.target(id).await?;

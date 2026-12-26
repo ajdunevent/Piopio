@@ -649,6 +649,47 @@ impl Store {
         .await
     }
 
+    /// Our text messages still pending since `since` (ms), oldest first,
+    /// with their conversations: left unsent when a service stopped (a
+    /// handover to a newer version keeps them for the next one).
+    pub async fn pending_outgoing(
+        &self,
+        account: i64,
+        since: i64,
+    ) -> anyhow::Result<Vec<(ConversationRow, MessageRow)>> {
+        self.with(move |db| {
+            let ids: Vec<(i64, i64)> = db
+                .prepare(
+                    "SELECT m.conversation_id, m.id FROM messages m
+                     JOIN conversations c ON c.id = m.conversation_id
+                     WHERE c.account_id = ?1 AND m.outgoing = 1 AND m.state = ?2
+                       AND m.timestamp >= ?3 AND m.retracted = 0
+                       AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)
+                     ORDER BY m.timestamp, m.id",
+                )?
+                .query_map(params![account, state::PENDING, since], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut out = Vec::new();
+            for (conversation, message) in ids {
+                let c = db.query_row(
+                    &format!("SELECT {CONVERSATION_COLUMNS} FROM conversations WHERE id = ?1"),
+                    params![conversation],
+                    conversation_from_row,
+                )?;
+                let m = db.query_row(
+                    &format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE id = ?1"),
+                    params![message],
+                    message_from_row,
+                )?;
+                out.push((c, m));
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Keeps what was being written in a conversation, or forgets it ("").
     pub async fn set_draft(&self, conversation: i64, draft: String) -> anyhow::Result<()> {
         self.with(move |db| {

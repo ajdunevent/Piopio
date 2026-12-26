@@ -57,6 +57,17 @@ difference, and OMEMO is on from the first message.
   contact's device over Jingle (XEP-0234, in-band bytestreams). Pasting a
   picture offers to send it. Pictures download by themselves and get
   thumbnails made by the daemon; animated GIF, APNG, and WebP play.
+- **Updates while running:** after a Flatpak update, the running service
+  sees `/app/.updated` (inotify on `/app`, `update.rs`) and, once no call,
+  message, or file is in progress (`busy.rs`), starts the newest version
+  through the Flatpak portal's `Spawn` with the latest-version flag. That
+  one queues for the bus name (`--replace`); the old one disconnects,
+  releases its lock and name, and exits. Text messages sent mid-handover
+  stay pending and the new service sends them. The window checks the
+  service's `Version` when it opens and replaces it only if it's older
+  (0.2.2 and older report none: Quit, after any call), and reloads when
+  another service takes the name. `build-aux/test-update.sh` tests a real
+  update.
 - **Drafts:** what's being written is kept per conversation in the
   daemon's store (a second after typing stops, on switching chats, and on
   closing the window), restored to the box, and shown in the chat list.

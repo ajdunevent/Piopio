@@ -83,6 +83,9 @@ pub struct Window {
     viewing: RefCell<String>,
     /// Shown when no conversation is open.
     placeholder: adw::NavigationPage,
+    /// The service's objects are being watched (once: the watch follows
+    /// a service that takes over).
+    watching: Cell<bool>,
 }
 
 impl Window {
@@ -235,6 +238,7 @@ impl Window {
             open: RefCell::new(None),
             viewing: RefCell::default(),
             placeholder,
+            watching: Cell::new(false),
         });
 
         // Coming back to the window, or to the chat on a narrow one, reads
@@ -298,6 +302,8 @@ impl Window {
         glib::spawn_future_local(async move {
             if let Some(this) = weak.upgrade() {
                 this.load().await;
+                crate::service_link::replace_outdated(&this);
+                this.follow_service();
             }
         });
         this
@@ -403,6 +409,12 @@ impl Window {
 
     /// Connects to the daemon (starting it if needed) and fills the window.
     async fn load(self: &Rc<Self>) {
+        self.load_with(true).await;
+    }
+
+    /// `first`: when the window opens (not when a newer service took over),
+    /// which is also when to check the background permission.
+    async fn load_with(self: &Rc<Self>, first: bool) {
         let bus = match client::bus().await {
             Ok(bus) => bus,
             Err(e) => return self.unreachable(&e),
@@ -444,6 +456,9 @@ impl Window {
         self.load_conversations(&bus).await;
         self.loaded.set(true);
         self.update_sidebar();
+        if !first {
+            return;
+        }
         // With Run in Background on, make sure the desktop allows it.
         let settings = run(async move {
             let d = DaemonProxy::new(&bus).await?;
@@ -667,7 +682,52 @@ impl Window {
         problems
     }
 
+    /// When another service takes over (a newer version after an update),
+    /// shows what it has.
+    fn follow_service(self: &Rc<Self>) {
+        let owners = client::forward(move || async move {
+            use futures_util::StreamExt;
+            let bus = client::bus().await.ok()?;
+            let daemon = DaemonProxy::new(&bus).await.ok()?;
+            let changes = daemon.inner().receive_owner_changed().await.ok()?;
+            Some(changes.map(|owner| owner.map(|o| o.to_string())))
+        });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(owner) = owners.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                if owner.is_some() {
+                    this.reload().await;
+                }
+            }
+        });
+    }
+
+    /// Shows the service's state afresh, keeping the open conversation
+    /// (and what's being written there).
+    pub async fn reload(self: &Rc<Self>) {
+        let open = self.open.borrow_mut().take();
+        if let Some((_, page)) = &open {
+            page.save_draft();
+        }
+        for (_, entry) in self.entries.borrow_mut().drain() {
+            self.list.remove(&entry.row);
+        }
+        self.accounts.borrow_mut().clear();
+        self.loaded.set(false);
+        self.update_sidebar();
+        self.load_with(false).await;
+        if let Some((key, page)) = open {
+            // The draft just saved comes back with the conversation.
+            drop(page);
+            self.open_conversation(&key);
+        }
+    }
+
     fn watch_objects(self: &Rc<Self>, bus: zbus::Connection) {
+        if self.watching.replace(true) {
+            return;
+        }
         let added = {
             let bus = bus.clone();
             client::forward(move || async move {

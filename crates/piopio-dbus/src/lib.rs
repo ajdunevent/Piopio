@@ -20,6 +20,38 @@ pub const DAEMON_INTERFACE: &str = "net.dunevent.Piopio.Daemon";
 /// Version of the Daemon interface implemented by this build.
 pub const DAEMON_API_VERSION: u32 = 1;
 
+/// Which build a program is: its version, and the commit when known
+/// ("0.2.3+1af106d"). The window and the service compare theirs.
+pub fn build_id(version: &str, commit: &str) -> String {
+    if commit.is_empty() || commit == "unknown" {
+        version.to_owned()
+    } else {
+        format!("{version}+{commit}")
+    }
+}
+
+/// Whether build `a` is an older version than build `b`, comparing the
+/// version numbers in order (0.1.10 is newer than 0.1.9). The commits
+/// don't count: the same version is never older.
+pub fn older_than(a: &str, b: &str) -> bool {
+    let numbers = |id: &str| -> Vec<u64> {
+        id.split('+')
+            .next()
+            .unwrap_or("")
+            .split('.')
+            .map(|part| {
+                let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse().unwrap_or(0)
+            })
+            .collect()
+    };
+    let (mut a, mut b) = (numbers(a), numbers(b));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a < b
+}
+
 /// Version of the Account interface implemented by this build.
 pub const ACCOUNT_API_VERSION: u32 = 1;
 
@@ -108,6 +140,14 @@ pub trait Daemon {
     /// Version of this interface.
     #[zbus(property)]
     fn api_version(&self) -> zbus::Result<u32>;
+
+    /// The service's build (see `build_id`). Missing from 0.2.2 and older.
+    #[zbus(property)]
+    fn version(&self) -> zbus::Result<String>;
+
+    /// Makes way for the newest installed version once nothing (a call, a
+    /// message or a file on its way) would be cut short.
+    fn replace_when_safe(&self) -> zbus::Result<()>;
 }
 
 /// Client side of `net.dunevent.Piopio.Account`, one object per account.
@@ -519,4 +559,22 @@ pub trait Call {
 
     #[zbus(property)]
     fn api_version(&self) -> zbus::Result<u32>;
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    #[test]
+    fn builds_compare_by_version_number() {
+        assert_eq!(build_id("0.2.3", "1af106d"), "0.2.3+1af106d");
+        assert_eq!(build_id("0.2.3", "unknown"), "0.2.3");
+        assert!(older_than("0.1.9", "0.1.10"));
+        assert!(!older_than("0.1.10", "0.1.9"));
+        assert!(older_than("0.2.2+abc", "0.2.3+def"));
+        assert!(!older_than("0.2.3+abc", "0.2.3+def"), "same version");
+        assert!(!older_than("0.3.0", "0.2.9"), "newer");
+        assert!(older_than("0.2", "0.2.1"));
+        assert!(!older_than("0.2.0", "0.2"));
+    }
 }

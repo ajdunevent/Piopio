@@ -545,18 +545,24 @@ impl Account {
 
     /// Disconnects and unexports the account's objects.
     pub async fn stop(self) {
+        let (session, path) = (self.session.clone(), self.path.clone());
+        self.disconnect().await;
+        let objects = session.bus.object_server();
+        session.conversations.unexport_all(&session).await;
+        let _ = objects.remove::<RosterObject, _>(&path).await;
+        let _ = objects.remove::<crate::omemo::OmemoObject, _>(&path).await;
+        let _ = objects.remove::<AccountObject, _>(&path).await;
+    }
+
+    /// Disconnects, leaving the account's objects in place: the service is
+    /// exiting, and a window mustn't take the account (or its chats) for
+    /// removed while a newer version takes over.
+    pub async fn disconnect(self) {
         let (tx, rx) = oneshot::channel();
         if self.control.send(Control::Shutdown(tx)).is_ok() {
             let _ = rx.await;
         }
         let _ = self.task.await;
-        let objects = self.session.bus.object_server();
-        self.session.conversations.unexport_all(&self.session).await;
-        let _ = objects.remove::<RosterObject, _>(&self.path).await;
-        let _ = objects
-            .remove::<crate::omemo::OmemoObject, _>(&self.path)
-            .await;
-        let _ = objects.remove::<AccountObject, _>(&self.path).await;
     }
 }
 
