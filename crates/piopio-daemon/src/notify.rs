@@ -8,6 +8,9 @@
 //! are read elsewhere and is withdrawn once all are, here or on another
 //! device (see `readsync`).
 //!
+//! Quitting Piopio withdraws them all (`withdraw_all`), except when handing
+//! over to a newer version.
+//!
 //! A conversation may override Do Not Disturb: GNOME shows urgent
 //! notifications regardless, and on Phosh feedbackd is asked for an
 //! "important" event, which overrides its Quiet and Silent profiles.
@@ -39,6 +42,8 @@ pub struct Style {
 /// (with the mention it's for, in rooms that notify only for mentions).
 static SHOWN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static PENDING: Mutex<Option<HashMap<String, Option<MessageRow>>>> = Mutex::new(None);
+/// Calls ringing with a notification.
+static RINGING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// How long new messages are gathered into one alert.
 const GATHER: Duration = Duration::from_millis(1500);
@@ -391,8 +396,9 @@ async fn style(session: &Session, conversation: &OwnedObjectPath) -> Option<Styl
     Some(iface.get().await.notification_style())
 }
 
-/// An incoming call: a notification that opens the call, even with no
-/// window open (the window shows its own ringing).
+/// An incoming call: a notification to answer it (by voice or with
+/// video, for a video call) or decline it, even with no window open (the
+/// window shows its own ringing).
 pub async fn incoming_call(
     session: &Session,
     from: &tokio_xmpp::jid::BareJid,
@@ -403,16 +409,36 @@ pub async fn incoming_call(
         return;
     }
     let name = crate::roster::display_name(session, from.as_str()).await;
+    let body = if video {
+        gettext("Video call")
+    } else {
+        gettext("Call")
+    };
+    ring(session, name, body, video, call).await;
+}
+
+/// An invite to a group call in the group chat `title`, as for a call.
+pub async fn incoming_group_call(
+    session: &Session,
+    title: &str,
+    video: bool,
+    call: &OwnedObjectPath,
+) {
+    if crate::activity::ui_present() {
+        return;
+    }
+    let body = if video {
+        gettext("Group video call")
+    } else {
+        gettext("Group call")
+    };
+    ring(session, title.to_owned(), body, video, call).await;
+}
+
+async fn ring(session: &Session, title: String, body: String, video: bool, call: &OwnedObjectPath) {
     let mut notification: HashMap<&str, Value<'_>> = HashMap::new();
-    notification.insert("title", Value::from(name));
-    notification.insert(
-        "body",
-        Value::from(if video {
-            gettext("Video call")
-        } else {
-            gettext("Call")
-        }),
-    );
+    notification.insert("title", Value::from(title));
+    notification.insert("body", Value::from(body));
     notification.insert("priority", Value::from("urgent"));
     notification.insert("category", Value::from("call.incoming"));
     notification.insert("default-action", Value::from("app.open-call"));
@@ -420,5 +446,89 @@ pub async fn incoming_call(
         "default-action-target",
         Value::from(call.as_str().to_owned()),
     );
-    show(session, &format!("call-{}", call.as_str()), notification).await;
+    let button = |label: String, action: &'static str, purpose: Option<&'static str>| {
+        let mut button: HashMap<&str, Value<'_>> = HashMap::from([
+            ("label", Value::from(label)),
+            ("action", Value::from(action)),
+            ("target", Value::from(call.as_str().to_owned())),
+        ]);
+        if let Some(purpose) = purpose {
+            button.insert("purpose", Value::from(purpose));
+        }
+        button
+    };
+    let mut buttons = vec![button(
+        gettext("Decline"),
+        "app.decline-call",
+        Some("call.decline"),
+    )];
+    if video {
+        // Without a purpose: they'd look the same.
+        buttons.push(button(gettext("Voice"), "app.answer-voice", None));
+        buttons.push(button(gettext("Video"), "app.answer-call", None));
+    } else {
+        buttons.push(button(
+            gettext("Answer"),
+            "app.answer-call",
+            Some("call.accept"),
+        ));
+    }
+    notification.insert("buttons", Value::from(buttons));
+    let id = call_notification(call);
+    show(session, &id, notification).await;
+    RINGING
+        .lock()
+        .expect("lock")
+        .get_or_insert_default()
+        .insert(id);
+}
+
+fn call_notification(call: &OwnedObjectPath) -> String {
+    format!("call-{}", call.as_str()).replace('/', "-")
+}
+
+/// The call stopped ringing: answered, declined, missed or over.
+pub async fn withdraw_call(session: &crate::session::Shared, call: &OwnedObjectPath) {
+    let id = call_notification(call);
+    RINGING
+        .lock()
+        .expect("lock")
+        .get_or_insert_default()
+        .remove(&id);
+    remove(&session.bus, &id).await;
+}
+
+/// Piopio is quitting: withdraws every notification it's showing, so none
+/// is left behind (with an unread badge, on some desktops) to suggest it's
+/// still running. Ones about to show won't.
+pub async fn withdraw_all(bus: &zbus::Connection) {
+    let mut ids: Vec<String> = Vec::new();
+    ids.extend(SHOWN.lock().expect("lock").take().unwrap_or_default());
+    ids.extend(RINGING.lock().expect("lock").take().unwrap_or_default());
+    ids.extend(
+        PENDING
+            .lock()
+            .expect("lock")
+            .take()
+            .unwrap_or_default()
+            .into_keys(),
+    );
+    for id in &ids {
+        remove(bus, id).await;
+    }
+    if !ids.is_empty() {
+        tracing::info!(count = ids.len(), "notifications withdrawn on quitting");
+    }
+}
+
+async fn remove(bus: &zbus::Connection, id: &str) {
+    let _ = bus
+        .call_method(
+            Some(PORTAL),
+            PORTAL_PATH,
+            Some(NOTIFICATION),
+            "RemoveNotification",
+            &(id,),
+        )
+        .await;
 }

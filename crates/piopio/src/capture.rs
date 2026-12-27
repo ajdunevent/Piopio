@@ -9,7 +9,11 @@
 //!   - `libcamerasrc`, then `v4l2src`, for the camera device directly.
 //!
 //! PIOPIO_CAMERA_SOURCE and PIOPIO_AUDIO_SOURCE (a GStreamer source
-//! description) take their place, for hardware none of these suits.
+//! description) take their place, for hardware none of these suits;
+//! several cameras are separated by "||".
+//!
+//! Where there's more than one camera (the front and back of a phone),
+//! the camera can be switched, in calls too.
 //!
 //! Pipelines start and stop on worker threads, as cameras can take
 //! seconds to answer; GTK is only touched on the window's thread.
@@ -22,6 +26,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use adw::{gdk, glib, gtk};
 use gstreamer as gst;
+use gstreamer::prelude::DeviceExt as _;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
@@ -57,54 +62,271 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     gtk::gio::spawn_blocking(f).await.ok()
 }
 
-fn audio_source() -> String {
-    std::env::var("PIOPIO_AUDIO_SOURCE").unwrap_or_else(|_| "autoaudiosrc".into())
+/// The microphone the system is set to. `PIOPIO_AUDIO_SOURCE` takes its
+/// place; there can be several, as "name>>description", separated by "||",
+/// the first of them the usual one.
+pub fn audio_source() -> String {
+    pretend_microphones().map_or("autoaudiosrc".into(), |all| all[0].source.clone())
 }
 
-/// Camera sources to try, best first. Each portal attempt gets its own
-/// copy of the PipeWire connection, as `pipewiresrc` takes it over.
-fn camera_sources(portal: Option<&std::os::fd::OwnedFd>) -> Vec<String> {
+fn pretend_microphones() -> Option<Vec<Microphone>> {
+    let all = std::env::var("PIOPIO_AUDIO_SOURCE").ok()?;
+    let one = |(i, s): (usize, &str)| {
+        let (name, source) = s.split_once(">>").unwrap_or(("Microphone", s));
+        Microphone {
+            name: name.trim().to_owned(),
+            source: source.trim().to_owned(),
+            usual: i == 0,
+        }
+    };
+    Some(all.split("||").enumerate().map(one).collect())
+}
+
+/// One to choose in a call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Microphone {
+    pub name: String,
+    pub source: String,
+    /// It's what the system is set to.
+    pub usual: bool,
+}
+
+/// Knows which microphones there are, as they come and go.
+pub struct Microphones(Option<gst::DeviceProvider>);
+
+impl Microphones {
+    /// `changed` is called when there are others, on another thread.
+    pub async fn new(changed: impl Fn() + Send + Sync + 'static) -> Self {
+        if pretend_microphones().is_some() {
+            return Self(None);
+        }
+        let provider = blocking(move || {
+            gst::init().ok()?;
+            let provider = gst::DeviceProviderFactory::by_name("pulsedeviceprovider")?;
+            provider.bus().set_sync_handler(move |_, _| {
+                changed();
+                gst::BusSyncReply::Drop
+            });
+            provider.start().ok()?;
+            Some(provider)
+        });
+        Self(provider.await.flatten())
+    }
+
+    pub fn all(&self) -> Vec<Microphone> {
+        if let Some(pretend) = pretend_microphones() {
+            return pretend;
+        }
+        let Some(provider) = &self.0 else {
+            return Vec::new();
+        };
+        let mut all: Vec<_> = provider
+            .devices()
+            .iter()
+            .filter(|d| gst::prelude::DeviceExt::has_classes(*d, "Audio/Source"))
+            .filter_map(microphone)
+            .collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name).then(a.source.cmp(&b.source)));
+        all
+    }
+}
+
+impl Drop for Microphones {
+    fn drop(&mut self) {
+        if let Some(provider) = self.0.take() {
+            std::thread::spawn(move || provider.stop());
+        }
+    }
+}
+
+fn microphone(device: &gst::Device) -> Option<Microphone> {
+    use gst::prelude::DeviceExt;
+    let said = device.properties();
+    let said = |key: &str| said.as_ref().and_then(|s| s.get::<String>(key).ok());
+    // What a speaker plays can be listened to as well, but isn't one.
+    if said("device.class").as_deref() == Some("monitor") {
+        return None;
+    }
+    let element = device.create_element(None).ok()?;
+    element.find_property("device")?;
+    let target = element.property::<Option<String>>("device")?;
+    let usual = device.properties().and_then(|s| s.get("is-default").ok());
+    Some(Microphone {
+        name: device.display_name().into(),
+        source: format!("pulsesrc device=\"{}\"", target.replace('"', "")),
+        usual: usual.unwrap_or(false),
+    })
+}
+
+/// What to call the cameras reached one way: where a phone's look, if
+/// that's known; otherwise, numbers.
+pub fn camera_names(cameras: &[Camera]) -> Vec<String> {
+    let fronts = cameras.iter().filter(|c| c.front).count();
+    let sides = fronts == 1 && cameras.len() == 2;
+    let name = |(i, camera): (usize, &Camera)| match camera.front {
+        true if sides => gettext("Front Camera"),
+        false if sides => gettext("Back Camera"),
+        _ => crate::i18n::fill(&gettext("Camera {n}"), &[("n", &(i + 1).to_string())]),
+    };
+    cameras.iter().enumerate().map(name).collect()
+}
+
+/// One way to reach a camera, as a GStreamer source description.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Plain(String),
+    /// Through the camera portal's PipeWire connection, of which each try
+    /// needs its own copy (`pipewiresrc` takes it over): one camera of
+    /// those it offers, or whichever it picks, asked for a size.
+    Portal {
+        target: Option<String>,
+        size: &'static str,
+    },
+}
+
+impl Source {
+    /// The description, with a fresh copy of the portal's connection
+    /// where it needs one.
+    pub fn describe(&self, portal: Option<&std::os::fd::OwnedFd>) -> Option<String> {
+        match self {
+            Source::Plain(s) => Some(s.clone()),
+            Source::Portal { target, size } => {
+                use std::os::fd::IntoRawFd;
+                let fd = portal?.try_clone().ok()?.into_raw_fd();
+                let target = target
+                    .as_ref()
+                    .map(|t| format!(" target-object=\"{}\"", t.replace('"', "")))
+                    .unwrap_or_default();
+                Some(format!(
+                    "pipewiresrc fd={fd}{target} always-copy=true{size}"
+                ))
+            }
+        }
+    }
+}
+
+/// One camera: the sources that reach it, best first.
+#[derive(Clone, Debug)]
+pub struct Camera {
+    pub sources: Vec<Source>,
+    /// It looks at the user: a call starts with it.
+    pub front: bool,
+}
+
+/// The cameras, grouped by how they're reached, best way first. Only one
+/// way is used, the first in which a camera starts; switching cameras
+/// moves among that way's cameras, as the others may reach the same ones.
+pub fn camera_ways(portal: Option<&std::os::fd::OwnedFd>) -> Vec<Vec<Camera>> {
+    let plain = |s: String| Camera {
+        sources: vec![Source::Plain(s)],
+        front: false,
+    };
+    // Several, for hardware with more than one camera that none of these
+    // suits, are separated by "||".
     if let Ok(s) = std::env::var("PIOPIO_CAMERA_SOURCE") {
-        return vec![s];
+        return vec![s.split("||").map(|c| plain(c.trim().to_owned())).collect()];
     }
     let has = |name: &str| gst::ElementFactory::find(name).is_some();
-    let mut sources = Vec::new();
+    let mut ways = Vec::new();
     if has("droidcamsrc") {
-        // It needs its output spelled out, or it fails to negotiate.
-        for (w, h) in [(1280, 720), (640, 480)] {
-            sources.push(format!(
-                "droidcamsrc mode=2 ! video/x-raw,format=NV21,width={w},height={h},framerate=30/1"
-            ));
-        }
+        // The back camera and the front one. It needs its output spelled
+        // out, or it fails to negotiate.
+        ways.push(
+            (0..2)
+                .map(|device| Camera {
+                    front: device == 1,
+                    sources: [(1280, 720), (640, 480)]
+                        .into_iter()
+                        .map(|(w, h)| {
+                            Source::Plain(format!(
+                                "droidcamsrc mode=2 camera-device={device} \
+                                 ! video/x-raw,format=NV21,width={w},height={h},framerate=30/1"
+                            ))
+                        })
+                        .collect(),
+                })
+                .collect(),
+        );
     }
     if has("pipewiresrc") {
         // The desktop's camera portal: how a Flatpak reaches the camera on
-        // FuriOS (Sanctum's way), needing no device access.
+        // FuriOS (Sanctum's way), needing no device access. Each camera it
+        // offers, where they can be listed; else whichever it picks.
         if let Some(fd) = portal {
-            for size in [EXACT, MODEST, ""] {
-                if let Ok(copy) = fd.try_clone() {
-                    use std::os::fd::IntoRawFd;
-                    sources.push(format!(
-                        "pipewiresrc fd={} always-copy=true{size}",
-                        copy.into_raw_fd()
-                    ));
-                }
-            }
+            let sizes = |target: Option<String>, front: bool| Camera {
+                front,
+                sources: [EXACT, MODEST, ""]
+                    .into_iter()
+                    .map(|size| Source::Portal {
+                        target: target.clone(),
+                        size,
+                    })
+                    .collect(),
+            };
+            let targets = portal_cameras(fd);
+            tracing_log(&format!("camera portal: {} cameras listed", targets.len()));
+            ways.push(if targets.is_empty() {
+                vec![sizes(None, false)]
+            } else {
+                targets
+                    .into_iter()
+                    .map(|(t, front)| sizes(Some(t), front))
+                    .collect()
+            });
         }
         // PipeWire without the portal, where the sandbox reaches it.
-        sources.push("pipewiresrc always-copy=true".into());
+        ways.push(vec![plain("pipewiresrc always-copy=true".into())]);
     }
     if has("libcamerasrc") {
-        sources.push("libcamerasrc".into());
+        ways.push(vec![plain("libcamerasrc".into())]);
     }
     // Each device that captures, not only the first: on phones that's
     // often an encoder or decoder, the camera further on.
     if has("v4l2src") {
-        for device in v4l2_cameras() {
-            sources.push(format!("v4l2src device={}", device.display()));
+        let devices: Vec<Camera> = v4l2_cameras()
+            .into_iter()
+            .map(|d| plain(format!("v4l2src device={}", d.display())))
+            .collect();
+        if !devices.is_empty() {
+            ways.push(devices);
         }
     }
-    sources
+    ways
+}
+
+/// The cameras the portal offers, as `pipewiresrc` targets, and whether
+/// they look at the user, listed by PipeWire's GStreamer device provider
+/// over the portal's connection.
+fn portal_cameras(portal: &std::os::fd::OwnedFd) -> Vec<(String, bool)> {
+    use std::os::fd::IntoRawFd;
+    let Some(provider) = gst::DeviceProviderFactory::by_name("pipewiredeviceprovider") else {
+        return Vec::new();
+    };
+    if provider.find_property("fd").is_none() {
+        return Vec::new();
+    }
+    let Ok(copy) = portal.try_clone() else {
+        return Vec::new();
+    };
+    provider.set_property("fd", copy.into_raw_fd());
+    provider
+        .devices()
+        .into_iter()
+        .filter(|d| d.has_classes("Video/Source"))
+        .filter_map(|d| {
+            let element = d.create_element(None).ok()?;
+            let place = d
+                .properties()
+                .and_then(|s| s.get::<String>("api.libcamera.location").ok());
+            let target = ["target-object", "path"].into_iter().find_map(|name| {
+                element.find_property(name)?;
+                element
+                    .property::<Option<String>>(name)
+                    .filter(|t| !t.is_empty())
+            })?;
+            Some((target, place.as_deref() == Some("front")))
+        })
+        .collect()
 }
 
 /// Asked of the portal's camera first: whole sizes cameras commonly have.
@@ -119,27 +341,17 @@ const EXACT: &str = " ! capsfilter caps=\"video/x-raw,width=1280,height=720;\
 const MODEST: &str = " ! video/x-raw,width=[320,1280],height=[240,1280]";
 
 /// What's recorded or kept besides the preview.
-fn tail(mode: Mode, file: &str, sound: bool) -> String {
+fn tail(mode: Mode) -> String {
     match mode {
         Mode::Photo => "t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert \
              ! video/x-raw,format=RGB ! appsink name=still max-buffers=1 drop=true sync=false"
             .into(),
-        // Valves hold the recording back until it's started. Without a
-        // microphone, the picture alone.
-        Mode::Video if !sound => format!(
-            "t. ! queue ! valve name=video-valve drop=true ! videoscale ! videorate \
-             ! video/x-raw,width=[1,{VIDEO_SIDE}],height=[1,{VIDEO_SIDE}],framerate=[1/1,30/1],pixel-aspect-ratio=1/1 \
-             ! videoconvert ! vp8enc deadline=1 cpu-used=8 threads=4 target-bitrate=2000000 keyframe-max-dist=60 \
-             ! queue ! webmmux ! filesink name=out async=false location=\"{file}\""
-        ),
+        // For the [`Recorder`], which outlives the camera.
         Mode::Video => format!(
-            "t. ! queue ! valve name=video-valve drop=true ! videoscale ! videorate \
-             ! video/x-raw,width=[1,{VIDEO_SIDE}],height=[1,{VIDEO_SIDE}],framerate=[1/1,30/1],pixel-aspect-ratio=1/1 \
-             ! videoconvert ! vp8enc deadline=1 cpu-used=8 threads=4 target-bitrate=2000000 keyframe-max-dist=60 \
-             ! queue ! webmmux name=mux ! filesink name=out async=false location=\"{file}\" \
-             {audio} ! queue ! valve name=audio-valve drop=true ! audioconvert ! audioresample \
-             ! opusenc ! queue ! mux.",
-            audio = audio_source()
+            "t. ! queue leaky=downstream max-size-buffers=2 ! videorate max-rate=30 drop-only=true \
+             ! videoscale ! videoconvert \
+             ! video/x-raw,format=I420,width=[1,{VIDEO_SIDE}],height=[1,{VIDEO_SIDE}],pixel-aspect-ratio=1/1 \
+             ! appsink name=film max-buffers=2 drop=true sync=false"
         ),
     }
 }
@@ -148,7 +360,7 @@ fn tail(mode: Mode, file: &str, sound: bool) -> String {
 struct Running {
     pipeline: gst::Pipeline,
     /// The camera portal's PipeWire connection, open while it runs.
-    _portal: Option<std::os::fd::OwnedFd>,
+    _portal: Arc<Option<std::os::fd::OwnedFd>>,
 }
 
 impl Drop for Running {
@@ -163,7 +375,7 @@ impl Drop for Running {
 /// The desktop camera portal's PipeWire connection, once access is
 /// granted (the portal remembers). Its IsCameraPresent isn't asked first:
 /// on FuriOS it says no although the camera works through it.
-async fn portal_camera() -> Option<std::os::fd::OwnedFd> {
+pub async fn portal_camera() -> Option<std::os::fd::OwnedFd> {
     // Long enough to answer its question; not forever when none is asked.
     match tokio::time::timeout(PORTAL_TIMEOUT, ask_portal()).await {
         Ok(fd) => fd,
@@ -373,60 +585,111 @@ fn bus_error(pipeline: &gst::Pipeline) -> Option<String> {
     }
 }
 
-/// Starts the first camera that works, sending preview frames to `frames`.
+/// Which camera is in use: its way of being reached, and its place there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    pub way: usize,
+    pub camera: usize,
+}
+
+/// The cameras to try, in order: at first every one, those that look at
+/// the user first with `front` (for a call; photos and videos start with
+/// the back camera); when switching from `from`, the others reached the
+/// same way, then `from` itself again, so a switch that finds nothing goes
+/// back to it.
+pub fn try_order(ways: &[Vec<Camera>], from: Option<Chosen>, front: bool) -> Vec<Chosen> {
+    match from {
+        None => ways
+            .iter()
+            .enumerate()
+            .flat_map(|(way, cameras)| {
+                let mut order: Vec<usize> = (0..cameras.len()).collect();
+                order.sort_by_key(|i| front && !cameras[*i].front);
+                order.into_iter().map(move |camera| Chosen { way, camera })
+            })
+            .collect(),
+        Some(from) => {
+            let n = ways.get(from.way).map_or(0, Vec::len);
+            (1..=n)
+                .map(|i| Chosen {
+                    way: from.way,
+                    camera: (from.camera + i) % n,
+                })
+                .collect()
+        }
+    }
+}
+
+/// Whether there's another camera to switch to.
+pub fn can_switch(ways: &[Vec<Camera>], chosen: Chosen) -> bool {
+    ways.get(chosen.way).is_some_and(|w| w.len() > 1)
+}
+
+/// Starts the first camera that works, in `order`, sending preview frames
+/// to `frames`.
 fn start_camera(
     mode: Mode,
-    file: &str,
-    portal: Option<std::os::fd::OwnedFd>,
+    ways: &[Vec<Camera>],
+    order: &[Chosen],
+    portal: Arc<Option<std::os::fd::OwnedFd>>,
     frames: async_channel::Sender<Frame>,
-    sound: bool,
-) -> Result<Running, String> {
+) -> Result<(Running, Chosen), String> {
     gst::init().map_err(|e| format!("GStreamer can't start: {e}"))?;
-    let sources = camera_sources(portal.as_ref());
     tracing_log(&format!(
-        "portal connection: {}; sources to try: {}",
+        "portal connection: {}; cameras to try: {}",
         if portal.is_some() { "yes" } else { "no" },
-        sources.len()
+        order.len()
     ));
-    if sources.is_empty() {
+    if order.is_empty() {
         return Err("no camera source is installed or allowed".into());
     }
     let mut last = String::new();
-    for source in sources {
-        let description = format!(
-            "{source} ! videoconvert ! videoflip name=rotate method=none ! videoconvert ! tee name=t \
-             t. ! queue leaky=downstream max-size-buffers=2 ! videoscale ! videoconvert \
-             ! video/x-raw,format=RGBA,width=[1,{PREVIEW_WIDTH}],height=[1,{PREVIEW_WIDTH}],pixel-aspect-ratio=1/1 \
-             ! appsink name=preview max-buffers=1 drop=true sync=false \
-             {}",
-            tail(mode, file, sound)
-        );
-        tracing_log(&format!("camera: trying {source}"));
-        // On a thread of its own, with a deadline: a source can block in a
-        // state change for good (PipeWire's can), which shouldn't keep the
-        // others from being tried. One that answers too late is stopped.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let frames2 = frames.clone();
-        std::thread::spawn(move || {
-            let result = try_start(&description, frames2);
-            if let Err(std::sync::mpsc::SendError(Ok(late))) = tx.send(result) {
-                let _ = late.set_state(gst::State::Null);
-            }
-        });
-        let result = rx
-            .recv_timeout(START_TIMEOUT + Duration::from_secs(5))
-            .unwrap_or_else(|_| Err("it was stuck starting".into()));
-        match result {
-            Ok(pipeline) => {
-                tracing_log(&format!("camera: {source}"));
-                return Ok(Running {
-                    pipeline,
-                    _portal: portal,
-                });
-            }
-            Err(e) => {
-                tracing_log(&format!("camera {source} didn't start: {e}"));
-                last = e;
+    for &chosen in order {
+        let Some(camera) = ways.get(chosen.way).and_then(|w| w.get(chosen.camera)) else {
+            continue;
+        };
+        for source in &camera.sources {
+            let Some(source) = source.describe((*portal).as_ref()) else {
+                continue;
+            };
+            let description = format!(
+                "{source} ! videoconvert ! videoflip name=rotate method=none ! videoconvert ! tee name=t \
+                 t. ! queue leaky=downstream max-size-buffers=2 ! videoscale ! videoconvert \
+                 ! video/x-raw,format=RGBA,width=[1,{PREVIEW_WIDTH}],height=[1,{PREVIEW_WIDTH}],pixel-aspect-ratio=1/1 \
+                 ! appsink name=preview max-buffers=1 drop=true sync=false \
+                 {}",
+                tail(mode)
+            );
+            tracing_log(&format!("camera: trying {source}"));
+            // On a thread of its own, with a deadline: a source can block in a
+            // state change for good (PipeWire's can), which shouldn't keep the
+            // others from being tried. One that answers too late is stopped.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let frames2 = frames.clone();
+            std::thread::spawn(move || {
+                let result = try_start(&description, frames2);
+                if let Err(std::sync::mpsc::SendError(Ok(late))) = tx.send(result) {
+                    let _ = late.set_state(gst::State::Null);
+                }
+            });
+            let result = rx
+                .recv_timeout(START_TIMEOUT + Duration::from_secs(5))
+                .unwrap_or_else(|_| Err("it was stuck starting".into()));
+            match result {
+                Ok(pipeline) => {
+                    tracing_log(&format!("camera: {source}"));
+                    return Ok((
+                        Running {
+                            pipeline,
+                            _portal: portal,
+                        },
+                        chosen,
+                    ));
+                }
+                Err(e) => {
+                    tracing_log(&format!("camera {source} didn't start: {e}"));
+                    last = e;
+                }
             }
         }
     }
@@ -565,45 +828,224 @@ fn save_still(pipeline: &gst::Pipeline, to: &std::path::Path) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
-/// Lets the recording through from now on, with its times counted from
-/// now so the file starts at the start.
-fn start_recording(pipeline: &gst::Pipeline) {
-    let Some(start) = pipeline.current_running_time() else {
-        return;
-    };
-    for name in ["video-valve", "audio-valve"] {
-        let Some(valve) = pipeline.by_name(name) else {
-            continue;
+/// Records a video. It stands apart from the cameras, so that one can take
+/// another's place halfway: meanwhile the sound goes on, and the last
+/// picture stays. (After Spoon's.)
+struct Recorder {
+    running: Running,
+    film: gst_app::AppSrc,
+    state: std::sync::Mutex<Recording>,
+}
+
+#[derive(Default)]
+struct Recording {
+    /// When it began, by the pipeline's clock; not while it isn't recording.
+    from: Option<gst::ClockTime>,
+    /// What came last.
+    last: Option<(gst::Caps, gst::Buffer)>,
+    /// And when it went into the file.
+    at: Option<gst::ClockTime>,
+}
+
+/// After this long without a picture, the last one goes in once more: the
+/// sound can't be written far ahead of the picture.
+const STILL: gst::ClockTime = gst::ClockTime::from_mseconds(250);
+
+impl Recorder {
+    /// Gets everything ready, the microphone on already: that can take a
+    /// moment, and the first word would be lost.
+    fn new(file: &str, sound: bool) -> Result<Arc<Self>, String> {
+        gst::init().map_err(|e| e.to_string())?;
+        let sound = match sound {
+            true => format!(
+                "{} ! queue ! valve name=audio-valve drop=true ! audioconvert ! audioresample \
+                 ! opusenc ! queue max-size-time=5000000000 max-size-buffers=0 ! mux.",
+                audio_source()
+            ),
+            false => String::new(),
         };
-        if let Some(pad) = valve.static_pad("src") {
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-                if let Some(gst::PadProbeData::Buffer(buffer)) = &mut info.data {
-                    let Some(pts) = buffer.pts() else {
-                        return gst::PadProbeReturn::Ok;
-                    };
-                    if pts < start {
-                        return gst::PadProbeReturn::Drop;
+        // One size from beginning to end: another camera's picture is made
+        // to fit, with bars beside it.
+        let described = format!(
+            "appsrc name=film is-live=true format=time ! queue ! videoscale add-borders=true \
+             ! capsfilter name=size ! videoconvert \
+             ! vp8enc deadline=1 cpu-used=8 threads=4 target-bitrate=2000000 keyframe-max-dist=60 \
+             ! queue ! webmmux name=mux ! filesink name=out async=false location=\"{file}\" {sound}"
+        );
+        let pipeline = gst::parse::launch(&described)
+            .map_err(|e| e.to_string())?
+            .downcast::<gst::Pipeline>()
+            .map_err(|_| "not a pipeline".to_string())?;
+        let film = pipeline
+            .by_name("film")
+            .and_then(|f| f.downcast::<gst_app::AppSrc>().ok())
+            .ok_or("no such part")?;
+        let recorder = Arc::new(Self {
+            running: Running {
+                pipeline: pipeline.clone(),
+                _portal: Arc::new(None),
+            },
+            film,
+            state: Default::default(),
+        });
+        pipeline
+            .set_state(gst::State::Playing)
+            .map_err(|e| bus_error(&pipeline).unwrap_or_else(|| e.to_string()))?;
+        Ok(recorder)
+    }
+
+    /// Takes the picture from this camera from now on.
+    fn watch(self: &Arc<Self>, camera: &Running) {
+        let Some(sink) = camera
+            .pipeline
+            .by_name("film")
+            .and_then(|s| s.downcast::<gst_app::AppSink>().ok())
+        else {
+            return;
+        };
+        let weak = Arc::downgrade(self);
+        sink.set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    if let (Some(this), Some(caps), Some(buffer)) =
+                        (weak.upgrade(), sample.caps_owned(), sample.buffer())
+                    {
+                        // Its own copy: the camera wants its memory back.
+                        if let Ok(buffer) = buffer.copy_deep() {
+                            this.picture(caps, buffer);
+                        }
                     }
-                    let b = buffer.make_mut();
-                    b.set_pts(pts - start);
-                    if let Some(dts) = b.dts() {
-                        b.set_dts(dts.saturating_sub(start));
-                    }
-                }
-                gst::PadProbeReturn::Ok
-            });
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+    }
+
+    fn picture(&self, caps: gst::Caps, buffer: gst::Buffer) {
+        let mut state = self.state.lock().unwrap();
+        state.last = Some((caps, buffer));
+        self.write(&mut state);
+    }
+
+    /// Puts the last picture into the file, as of now.
+    fn write(&self, state: &mut Recording) {
+        let Recording {
+            from: Some(from),
+            last: Some((caps, buffer)),
+            at,
+        } = state
+        else {
+            return;
+        };
+        let now = self.running.pipeline.current_running_time();
+        let Some(now) = now.and_then(|n| n.checked_sub(*from)) else {
+            return;
+        };
+        if at.is_some_and(|at| now <= at) {
+            return;
         }
-        valve.set_property("drop", false);
+        *at = Some(now);
+        let mut buffer = buffer.copy();
+        {
+            let buffer = buffer.make_mut();
+            buffer.set_pts(now);
+            buffer.set_dts(gst::ClockTime::NONE);
+            buffer.set_duration(gst::ClockTime::NONE);
+        }
+        let sample = gst::Sample::builder().buffer(&buffer).caps(caps).build();
+        let _ = self.film.push_sample(&sample);
+    }
+
+    fn is_recording(&self) -> bool {
+        self.state.lock().unwrap().from.is_some()
+    }
+
+    /// Records from now on, in the size that the picture has now.
+    fn begin(self: &Arc<Self>) {
+        let pipeline = &self.running.pipeline;
+        let Some(start) = pipeline.current_running_time() else {
+            return;
+        };
+        {
+            let mut state = self.state.lock().unwrap();
+            let size = state.last.as_ref().and_then(|(caps, _)| {
+                let caps = caps.structure(0)?;
+                Some((
+                    caps.get::<i32>("width").ok()?,
+                    caps.get::<i32>("height").ok()?,
+                ))
+            });
+            if let (Some((width, height)), Some(filter)) = (size, pipeline.by_name("size")) {
+                let caps = gst::Caps::builder("video/x-raw")
+                    .field("width", width)
+                    .field("height", height)
+                    .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+                    .build();
+                filter.set_property("caps", caps);
+            }
+            state.from = Some(start);
+            self.write(&mut state);
+        }
+        if let Some(valve) = pipeline.by_name("audio-valve") {
+            // Its times are counted from now, so the file starts at the start.
+            if let Some(pad) = valve.static_pad("src") {
+                pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                    if let Some(gst::PadProbeData::Buffer(buffer)) = &mut info.data {
+                        let Some(pts) = buffer.pts() else {
+                            return gst::PadProbeReturn::Ok;
+                        };
+                        if pts < start {
+                            return gst::PadProbeReturn::Drop;
+                        }
+                        let b = buffer.make_mut();
+                        b.set_pts(pts - start);
+                        if let Some(dts) = b.dts() {
+                            b.set_dts(dts.saturating_sub(start));
+                        }
+                    }
+                    gst::PadProbeReturn::Ok
+                });
+            }
+            valve.set_property("drop", false);
+        }
+        // While no camera gives a picture (one is switched for another),
+        // the last one goes in again: the file can't wait for it.
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(50));
+                let Some(this) = weak.upgrade() else { return };
+                let mut state = this.state.lock().unwrap();
+                let Some(from) = state.from else { return };
+                let now = this.running.pipeline.current_running_time();
+                let now = now.and_then(|n| n.checked_sub(from));
+                if now > state.at.map(|at| at + STILL) {
+                    this.write(&mut state);
+                }
+            }
+        });
+    }
+
+    /// Ends it, and waits until the file is complete.
+    fn end(&self) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().unwrap();
+            self.write(&mut state);
+            state.from = None;
+        }
+        finish(&self.running.pipeline, || {
+            let _ = self.film.end_of_stream();
+        })
     }
 }
 
 /// Ends a recording: the end goes through, so the file is complete.
 ///
-/// The end is put into the recording itself, after its valves, rather than
-/// sent to the sources: a camera source may never pass it on (PipeWire's,
-/// waiting for its next frame, can hold it for good), and the preview never
-/// ends anyway. Done once the file has it.
-fn finish(pipeline: &gst::Pipeline) -> Result<(), String> {
+/// The sound's end is put in after its valve, rather than sent to the
+/// microphone, which may hold on to it (PipeWire's can); `end` does the
+/// same for the rest. Done once the file has it.
+fn finish(pipeline: &gst::Pipeline, end: impl Fn()) -> Result<(), String> {
     let out = pipeline
         .by_name("out")
         .and_then(|o| o.static_pad("sink"))
@@ -618,10 +1060,8 @@ fn finish(pipeline: &gst::Pipeline) -> Result<(), String> {
         }
         gst::PadProbeReturn::Ok
     });
-    for name in ["video-valve", "audio-valve"] {
-        let Some(valve) = pipeline.by_name(name) else {
-            continue;
-        };
+    end();
+    if let Some(valve) = pipeline.by_name("audio-valve") {
         // Nothing more after the end.
         valve.set_property("drop", true);
         if let Some(next) = valve.static_pad("src").and_then(|p| p.peer()) {
@@ -654,13 +1094,75 @@ fn turn_for(orientation: &str) -> &'static str {
     }
 }
 
-/// Follows the device's orientation (where it has a sensor) while
-/// `alive`, turning the picture with it until `locked`.
-fn follow_orientation(
-    rotate: gst::Element,
-    alive: glib::WeakRef<adw::Dialog>,
-    locked: Rc<std::cell::Cell<bool>>,
-) {
+/// Keeps the picture upright as the phone turns, whichever camera it's
+/// from: the recorder's, or a call's. One for the process, as the sensor's
+/// claim is the process's: a camera stopping mustn't release it under
+/// another that started.
+#[derive(Default)]
+struct Upright {
+    /// What turns the picture now.
+    rotate: std::cell::RefCell<glib::WeakRef<gst::Element>>,
+    /// How it was turned last, for the next camera.
+    turn: std::cell::Cell<Option<&'static str>>,
+    following: std::cell::Cell<bool>,
+    /// Not any more: a recording can't turn halfway.
+    locked: std::cell::Cell<bool>,
+    /// Not at all: a shared screen is upright as it is.
+    still: std::cell::Cell<bool>,
+}
+
+thread_local! {
+    static UPRIGHT: Rc<Upright> = Rc::default();
+}
+
+/// Turns this picture with the phone from now on (`rotate` is a
+/// `videoflip`).
+pub fn keep_upright(rotate: &gst::Element) {
+    UPRIGHT.with(|u| {
+        u.rotate.borrow().set(Some(rotate));
+        u.apply();
+        if !u.following.get() {
+            follow_orientation(u.clone());
+        }
+    });
+}
+
+/// Leaves the picture unturned (while a screen is shared in its place),
+/// or lets it turn with the phone again.
+pub fn hold_still(still: bool) {
+    UPRIGHT.with(|u| {
+        u.still.set(still);
+        u.apply();
+    });
+}
+
+/// Holds the picture as it's turned now (while recording), or lets it turn.
+fn lock_orientation(locked: bool) {
+    UPRIGHT.with(|u| u.locked.set(locked));
+}
+
+impl Upright {
+    fn apply(&self) {
+        let Some(rotate) = self.rotate.borrow().upgrade() else {
+            return;
+        };
+        if self.still.get() {
+            rotate.set_property_from_str("method", "none");
+        } else if let Some(turn) = self.turn.get() {
+            rotate.set_property_from_str("method", turn);
+        }
+    }
+
+    /// Whether there's a camera on.
+    fn wanted(&self) -> bool {
+        let rotate = self.rotate.borrow().upgrade();
+        rotate.is_some_and(|r| r.current_state() > gst::State::Null)
+    }
+}
+
+/// Follows the device's orientation (where it has a sensor) while there's
+/// a camera on.
+fn follow_orientation(upright: Rc<Upright>) {
     let proxy = gtk::gio::DBusProxy::for_bus_sync(
         gtk::gio::BusType::System,
         gtk::gio::DBusProxyFlags::DO_NOT_AUTO_START,
@@ -688,23 +1190,24 @@ fn follow_orientation(
     if claimed.is_err() {
         return;
     }
+    upright.following.set(true);
     let apply = {
-        let rotate = rotate.clone();
+        let upright = upright.clone();
         move |proxy: &gtk::gio::DBusProxy| {
             if let Some(o) = proxy
                 .cached_property("AccelerometerOrientation")
                 .and_then(|v| v.str().map(str::to_owned))
             {
-                rotate.set_property_from_str("method", turn_for(&o));
+                upright.turn.set(Some(turn_for(&o)));
+                upright.apply();
             }
         }
     };
     apply(&proxy);
-    let locked2 = locked.clone();
     let handler = proxy.connect_local("g-properties-changed", false, {
-        let apply = apply.clone();
+        let (apply, upright) = (apply.clone(), upright.clone());
         move |args| {
-            if !locked2.get()
+            if !upright.locked.get()
                 && let Some(proxy) = args[0].get::<gtk::gio::DBusProxy>().ok()
             {
                 apply(&proxy);
@@ -712,12 +1215,14 @@ fn follow_orientation(
             None
         }
     });
-    // Released when the dialog goes.
+    // Released once no camera is on. Another may take its place before
+    // that: the sensor is this process's, not a camera's.
     let mut handler = Some(handler);
     glib::timeout_add_local(Duration::from_millis(500), move || {
-        if alive.upgrade().is_some() {
+        if upright.wanted() {
             return glib::ControlFlow::Continue;
         }
+        upright.following.set(false);
         if let Some(h) = handler.take() {
             proxy.disconnect(h);
         }
@@ -807,12 +1312,24 @@ pub fn camera(window: &Rc<Window>, mode: Mode, send: impl Fn(Outgoing) + 'static
         .visible(false)
         .css_classes(["osd", "capture-clock", "numeric"])
         .build();
+    // Shown once there's another camera to switch to.
+    let switch = gtk::Button::builder()
+        .icon_name("camera-switch-symbolic")
+        .tooltip_text(gettext("Switch Camera"))
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .margin_bottom(26)
+        .margin_end(24)
+        .visible(false)
+        .css_classes(["circular", "osd", "camera-switch"])
+        .build();
     let live = gtk::Overlay::builder()
         .child(&picture)
         .css_classes(["camera-view"])
         .build();
     live.add_overlay(&shutter);
     live.add_overlay(&clock);
+    live.add_overlay(&switch);
     let stack = gtk::Stack::new();
     stack.add_named(&starting, Some("starting"));
     stack.add_named(&live, Some("live"));
@@ -833,17 +1350,29 @@ pub fn camera(window: &Rc<Window>, mode: Mode, send: impl Fn(Outgoing) + 'static
         Mode::Video => attach::new_temporary("Video", "webm"),
     };
     let running: Rc<std::cell::RefCell<Option<Running>>> = Rc::default();
-    let locked = Rc::new(std::cell::Cell::new(false));
+    let recorder: Rc<std::cell::RefCell<Option<Arc<Recorder>>>> = Rc::default();
+    // The cameras there are, which is in use, and the portal's connection
+    // to them (asked for once).
+    let ways: Rc<std::cell::RefCell<Arc<Vec<Vec<Camera>>>>> = Rc::default();
+    let chosen: Rc<std::cell::Cell<Option<Chosen>>> = Rc::default();
+    let portal: Rc<std::cell::RefCell<Option<Arc<Option<std::os::fd::OwnedFd>>>>> = Rc::default();
     let send = Rc::new(send);
     let (frames_tx, frames_rx) = async_channel::bounded::<Frame>(1);
 
-    // Closed by hand or once done: the camera stops, and a file not sent
-    // goes.
+    // Closed by hand or once done: the camera and microphone stop, and a
+    // file not sent goes.
     let kept = Rc::new(std::cell::Cell::new(false));
     {
-        let (running, file, kept) = (running.clone(), file.clone(), kept.clone());
+        let (running, recorder, file, kept) = (
+            running.clone(),
+            recorder.clone(),
+            file.clone(),
+            kept.clone(),
+        );
         dialog.connect_closed(move |_| {
             running.borrow_mut().take();
+            recorder.borrow_mut().take();
+            lock_orientation(false);
             if !kept.get() {
                 let file = file.clone();
                 std::thread::spawn(move || {
@@ -875,54 +1404,160 @@ pub fn camera(window: &Rc<Window>, mode: Mode, send: impl Fn(Outgoing) + 'static
         });
     }
 
-    // Starts the camera.
-    {
+    // Starts the camera, or switches to the next one: the one in use stops
+    // first, as a phone can't run two at once; if none other starts, it
+    // comes back. A recording goes on meanwhile.
+    let begin: Rc<dyn Fn()> = {
         let weak = dialog.downgrade();
-        let (running, stack, failed, locked) = (
+        let (running, recorder, stack, failed) = (
             running.clone(),
-            stack.clone(),
-            failed.clone(),
-            locked.clone(),
+            recorder.clone(),
+            stack.downgrade(),
+            failed.downgrade(),
         );
-        let path = file.path.to_string_lossy().replace('"', "\\\"");
-        glib::spawn_future_local(async move {
-            begin_steps();
-            let has = |n: &str| gst::init().is_ok() && gst::ElementFactory::find(n).is_some();
-            // The portal asks the user; not needed where the phone's own
-            // camera source is there.
-            let portal = if std::env::var("PIOPIO_CAMERA_SOURCE").is_err()
-                && !has("droidcamsrc")
-                && has("pipewiresrc")
-            {
-                run(async { portal_camera().await }).await
-            } else {
-                None
+        let (switch, shutter) = (switch.downgrade(), shutter.downgrade());
+        let (ways, chosen, portal) = (ways.clone(), chosen.clone(), portal.clone());
+        Rc::new(move || {
+            let recorder = recorder.borrow().clone();
+            let recording = recorder.as_ref().is_some_and(|r| r.is_recording());
+            let ready = {
+                let (switch, shutter) = (switch.clone(), shutter.clone());
+                move |on: bool| {
+                    if let Some(switch) = switch.upgrade() {
+                        switch.set_sensitive(on);
+                    }
+                    // A recording can be ended at any time.
+                    if !recording && let Some(shutter) = shutter.upgrade() {
+                        shutter.set_sensitive(on);
+                    }
+                }
             };
-            // Only a video records sound.
-            let sound = mode == Mode::Video && has_microphone().await != Some(false);
-            let started = blocking(move || start_camera(mode, &path, portal, frames_tx, sound))
+            ready(false);
+            let (weak, frames, running) = (weak.clone(), frames_tx.clone(), running.clone());
+            let (stack, failed, switch, shutter) = (
+                stack.clone(),
+                failed.clone(),
+                switch.clone(),
+                shutter.clone(),
+            );
+            let (ways, chosen, portal) = (ways.clone(), chosen.clone(), portal.clone());
+            glib::spawn_future_local(async move {
+                begin_steps();
+                let known = portal.borrow().clone();
+                let p = match known {
+                    Some(p) => p,
+                    None => {
+                        let has =
+                            |n: &str| gst::init().is_ok() && gst::ElementFactory::find(n).is_some();
+                        // The portal asks the user; not needed where the
+                        // phone's own camera source is there.
+                        let fd = if std::env::var("PIOPIO_CAMERA_SOURCE").is_err()
+                            && !has("droidcamsrc")
+                            && has("pipewiresrc")
+                        {
+                            run(async { portal_camera().await }).await
+                        } else {
+                            None
+                        };
+                        Arc::new(fd)
+                    }
+                };
+                *portal.borrow_mut() = Some(p.clone());
+                let before = running.borrow_mut().take();
+                let (known, from) = (ways.borrow().clone(), chosen.get());
+                let started = blocking(move || {
+                    if let Some(before) = before {
+                        let _ = before.pipeline.set_state(gst::State::Null);
+                    }
+                    let found = if known.is_empty() {
+                        Arc::new(camera_ways((*p).as_ref()))
+                    } else {
+                        known
+                    };
+                    let order = try_order(&found, from, false);
+                    start_camera(mode, &found, &order, p, frames).map(|(r, w)| (r, w, found))
+                })
                 .await
                 .unwrap_or_else(|| Err("stopped".into()));
-            let Some(dialog) = weak.upgrade() else {
-                // Closed meanwhile: `started` stops as it's dropped.
-                return;
-            };
-            match started {
-                Ok(r) => {
-                    if let Some(rotate) = r.pipeline.by_name("rotate") {
-                        follow_orientation(rotate, dialog.downgrade(), locked);
+                let (Some(_dialog), Some(stack)) = (weak.upgrade(), stack.upgrade()) else {
+                    // Closed meanwhile: `started` stops as it's dropped.
+                    return;
+                };
+                match started {
+                    Ok((r, which, found)) => {
+                        if let Some(rotate) = r.pipeline.by_name("rotate") {
+                            keep_upright(&rotate);
+                        }
+                        if let Some(recorder) = &recorder {
+                            recorder.watch(&r);
+                        }
+                        *running.borrow_mut() = Some(r);
+                        if let Some(switch) = switch.upgrade() {
+                            switch.set_visible(can_switch(&found, which));
+                        }
+                        *ways.borrow_mut() = found;
+                        chosen.set(Some(which));
+                        ready(true);
+                        stack.set_visible_child_name("live");
                     }
-                    *running.borrow_mut() = Some(r);
-                    stack.set_visible_child_name("live");
+                    Err(e) => {
+                        // The details are for the log, not the page.
+                        glib::g_warning!("piopio", "no camera: {e}");
+                        if recording && let Some(shutter) = shutter.upgrade() {
+                            // What there is, is kept.
+                            shutter.set_sensitive(true);
+                            shutter.emit_clicked();
+                            return;
+                        }
+                        if let Some(failed) = failed.upgrade() {
+                            failed.set_description(Some(&glib::markup_escape_text(&plain(&e))));
+                        }
+                        stack.set_visible_child_name("failed");
+                    }
+                }
+            });
+        })
+    };
+    switch.connect_clicked({
+        let begin = begin.clone();
+        move |_| begin()
+    });
+    if mode == Mode::Video {
+        // The recorder first, its microphone on, so the first word isn't
+        // lost; then the camera.
+        let path = file.path.to_string_lossy().replace('"', "\\\"");
+        let (recorder, stack, failed) = (recorder.clone(), stack.downgrade(), failed.downgrade());
+        let (weak, begin) = (dialog.downgrade(), begin.clone());
+        glib::spawn_future_local(async move {
+            let sound = has_microphone().await != Some(false);
+            let made = blocking(move || {
+                Recorder::new(&path, sound).or_else(|e| {
+                    // The picture alone is better than nothing.
+                    tracing_log(&format!("recording without sound: {e}"));
+                    Recorder::new(&path, false)
+                })
+            })
+            .await
+            .unwrap_or_else(|| Err("stopped".into()));
+            if weak.upgrade().is_none() {
+                return;
+            }
+            match made {
+                Ok(made) => {
+                    recorder.replace(Some(made));
+                    begin();
                 }
                 Err(e) => {
-                    // The details are for the log, not the page.
-                    glib::g_warning!("piopio", "no camera: {e}");
-                    failed.set_description(Some(&glib::markup_escape_text(&plain(&e))));
-                    stack.set_visible_child_name("failed");
+                    glib::g_warning!("piopio", "can't record: {e}");
+                    if let (Some(stack), Some(failed)) = (stack.upgrade(), failed.upgrade()) {
+                        failed.set_description(Some(&glib::markup_escape_text(&plain(&e))));
+                        stack.set_visible_child_name("failed");
+                    }
                 }
             }
         });
+    } else {
+        begin();
     }
 
     // Takes the photo, or starts and stops recording.
@@ -931,12 +1566,12 @@ pub fn camera(window: &Rc<Window>, mode: Mode, send: impl Fn(Outgoing) + 'static
     let window_weak = Rc::downgrade(window);
     shutter.connect_clicked(move |shutter| {
         let win = window_weak.clone();
-        let Some(pipeline) = running.borrow().as_ref().map(|r| r.pipeline.clone()) else {
-            return;
-        };
+        let recorder = recorder.borrow().clone();
         let (file, send, kept, weak) = (file.clone(), send.clone(), kept.clone(), weak.clone());
         match (mode, since.get()) {
             (Mode::Photo, _) => {
+                let pipeline = running.borrow().as_ref().map(|r| r.pipeline.clone());
+                let Some(pipeline) = pipeline else { return };
                 shutter.set_sensitive(false);
                 let path = file.path.clone();
                 let shutter = shutter.downgrade();
@@ -951,8 +1586,9 @@ pub fn camera(window: &Rc<Window>, mode: Mode, send: impl Fn(Outgoing) + 'static
                 });
             }
             (Mode::Video, None) => {
-                locked.set(true);
-                start_recording(&pipeline);
+                let Some(recorder) = recorder else { return };
+                lock_orientation(true);
+                recorder.begin();
                 since.set(Some(Instant::now()));
                 shutter.set_icon_name("media-playback-stop-symbolic");
                 shutter.set_tooltip_text(Some(&gettext("Stop Recording")));
@@ -970,11 +1606,12 @@ pub fn camera(window: &Rc<Window>, mode: Mode, send: impl Fn(Outgoing) + 'static
                 });
             }
             (Mode::Video, Some(_)) => {
+                let Some(recorder) = recorder else { return };
                 since.set(None);
                 shutter.set_sensitive(false);
                 clock.set_label(&gettext("Saving…"));
                 glib::spawn_future_local(async move {
-                    let finished = blocking(move || finish(&pipeline))
+                    let finished = blocking(move || recorder.end())
                         .await
                         .unwrap_or_else(|| Err("stopped".into()));
                     done(finished, &weak, &kept, file, &send, &win);
@@ -1007,6 +1644,18 @@ fn done(
             }
         }
     }
+}
+
+/// A voice message's pipeline: the sink is named and there's a valve, as
+/// finish() ends a recording through them.
+fn voice_pipeline(path: &str) -> String {
+    let path = path.replace('"', "\\\"");
+    format!(
+        "{} ! queue ! valve name=audio-valve ! audioconvert ! audioresample \
+         ! level name=level interval=100000000 post-messages=true \
+         ! opusenc bitrate=32000 ! oggmux ! filesink name=out location=\"{path}\"",
+        audio_source()
+    )
 }
 
 /// Records a voice message, then offers it for sending.
@@ -1091,12 +1740,7 @@ pub fn voice(window: &Rc<Window>, send: impl Fn(Outgoing) + 'static) {
         });
     }
 
-    let path = file.path.to_string_lossy().replace('"', "\\\"");
-    let description = format!(
-        "{} ! queue ! audioconvert ! audioresample ! level name=level interval=100000000 post-messages=true \
-         ! opusenc bitrate=32000 ! oggmux ! filesink location=\"{path}\"",
-        audio_source()
-    );
+    let description = voice_pipeline(&file.path.to_string_lossy());
     let weak = dialog.downgrade();
     let window_weak = Rc::downgrade(window);
     let (running2, stop2) = (running.clone(), stop.clone());
@@ -1118,7 +1762,7 @@ pub fn voice(window: &Rc<Window>, send: impl Fn(Outgoing) + 'static) {
             if let Ok(p) = started {
                 drop(Running {
                     pipeline: p,
-                    _portal: None,
+                    _portal: Arc::new(None),
                 });
             }
             return;
@@ -1179,7 +1823,7 @@ pub fn voice(window: &Rc<Window>, send: impl Fn(Outgoing) + 'static) {
         }
         *running2.borrow_mut() = Some(Running {
             pipeline: pipeline.clone(),
-            _portal: None,
+            _portal: Arc::new(None),
         });
         let send = Rc::new(send);
         let dialog_w = dialog.downgrade();
@@ -1196,7 +1840,7 @@ pub fn voice(window: &Rc<Window>, send: impl Fn(Outgoing) + 'static) {
                 dialog_w.clone(),
             );
             glib::spawn_future_local(async move {
-                let finished = blocking(move || finish(&pipeline))
+                let finished = blocking(move || finish(&pipeline, || {}))
                     .await
                     .unwrap_or_else(|| Err("stopped".into()));
                 done(finished, &dialog_w, &kept, file, &send, &win);
@@ -1232,29 +1876,103 @@ mod tests {
         let file = dir.join("clip.webm");
         // SAFETY: tests in this module don't read the environment otherwise.
         unsafe { std::env::set_var("PIOPIO_AUDIO_SOURCE", "audiotestsrc is-live=true") };
-        let description = format!(
-            "videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=30/1 \
-             ! videoconvert ! tee name=t \
-             t. ! queue leaky=downstream max-size-buffers=2 ! fakesink sync=false {}",
-            tail(Mode::Video, &file.display().to_string(), true)
-        );
-        let pipeline = gst::parse::launch(&description)
+        let camera = |width: i32, height: i32| {
+            let described = format!(
+                "videotestsrc is-live=true ! video/x-raw,width={width},height={height},framerate=30/1 \
+                 ! videoconvert ! tee name=t \
+                 t. ! queue leaky=downstream max-size-buffers=2 ! fakesink sync=false {}",
+                tail(Mode::Video)
+            );
+            let pipeline = gst::parse::launch(&described)
+                .unwrap()
+                .downcast::<gst::Pipeline>()
+                .unwrap();
+            pipeline.set_state(gst::State::Playing).unwrap();
+            Running {
+                pipeline,
+                _portal: Arc::new(None),
+            }
+        };
+        let recorder = Recorder::new(&file.display().to_string(), true).unwrap();
+        let first = camera(640, 480);
+        recorder.watch(&first);
+        std::thread::sleep(Duration::from_millis(500));
+        recorder.begin();
+        std::thread::sleep(Duration::from_secs(1));
+        // For a while there's none (one is switched for another), then one
+        // of another shape: one file throughout.
+        let _ = first.pipeline.set_state(gst::State::Null);
+        drop(first);
+        std::thread::sleep(Duration::from_millis(1500));
+        let second = camera(360, 480);
+        recorder.watch(&second);
+        std::thread::sleep(Duration::from_secs(1));
+        let started = Instant::now();
+        recorder.end().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(recorder);
+        let size = std::fs::metadata(&file).unwrap().len();
+        assert!(size > 10_000, "only {size} bytes");
+        // As long as it was recorded, in the first camera's size.
+        let info = gstreamer_pbutils::Discoverer::new(gst::ClockTime::from_seconds(10))
+            .unwrap()
+            .discover_uri(&format!("file://{}", file.display()))
+            .unwrap();
+        let ms = info.duration().map_or(0, |d| d.mseconds());
+        assert!((3000..6000).contains(&ms), "{ms} ms");
+        let video = info.video_streams();
+        let video = video.first().unwrap();
+        assert_eq!((video.width(), video.height()), (640, 480));
+        if std::env::var_os("PIOPIO_KEEP_CLIP").is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Calls start with the camera that looks at the user; photos and
+    /// videos with the first listed (the back one).
+    #[test]
+    fn front_cameras_first_in_calls() {
+        let camera = |front| Camera {
+            sources: vec![],
+            front,
+        };
+        let ways = vec![vec![camera(false), camera(true)], vec![camera(false)]];
+        let order = |front| -> Vec<(usize, usize)> {
+            try_order(&ways, None, front)
+                .into_iter()
+                .map(|c| (c.way, c.camera))
+                .collect()
+        };
+        assert_eq!(order(true), [(0, 1), (0, 0), (1, 0)]);
+        assert_eq!(order(false), [(0, 0), (0, 1), (1, 0)]);
+        let next: Vec<usize> = try_order(&ways, Some(Chosen { way: 0, camera: 1 }), true)
+            .into_iter()
+            .map(|c| c.camera)
+            .collect();
+        assert_eq!(next, [0, 1], "the other, then back to it");
+    }
+
+    /// A voice message ends with a whole file (it couldn't be finished:
+    /// its sink had no name, so finish() found no recording).
+    #[test]
+    fn voice_messages_finish() {
+        gst::init().unwrap();
+        let dir = std::env::temp_dir().join(format!("piopio-voice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("voice.ogg");
+        // SAFETY: tests in this module don't read the environment otherwise.
+        unsafe { std::env::set_var("PIOPIO_AUDIO_SOURCE", "audiotestsrc is-live=true") };
+        let pipeline = gst::parse::launch(&voice_pipeline(&file.display().to_string()))
             .unwrap()
             .downcast::<gst::Pipeline>()
             .unwrap();
         pipeline.set_state(gst::State::Playing).unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        start_recording(&pipeline);
-        std::thread::sleep(Duration::from_secs(2));
-        let started = Instant::now();
-        finish(&pipeline).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(1));
+        finish(&pipeline, || {}).unwrap();
         pipeline.set_state(gst::State::Null).unwrap();
         let size = std::fs::metadata(&file).unwrap().len();
-        assert!(size > 10_000, "only {size} bytes");
-        if std::env::var_os("PIOPIO_KEEP_CLIP").is_none() {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
+        assert!(size > 1_000, "only {size} bytes");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

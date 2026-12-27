@@ -17,6 +17,7 @@ mod daemon;
 mod disco;
 mod features;
 mod files;
+mod groupcall;
 mod i18n;
 mod jingle;
 mod jingle_ft;
@@ -175,6 +176,11 @@ async fn main() -> anyhow::Result<()> {
         _ = terminate.recv() => tracing::info!("terminated"),
     }
 
+    // Handing over to a newer version, the notifications stay for it;
+    // otherwise none is left to look like Piopio is still running.
+    if !busy::handing_over() {
+        notify::withdraw_all(&connection).await;
+    }
     accounts.lock().await.stop_all().await;
     drop(lock);
     Ok(())

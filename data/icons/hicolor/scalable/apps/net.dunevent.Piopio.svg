@@ -1,32 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- Piopio app icon: a North Island piopio's head in a speech bubble.
-       Charcoal head with a darker crown, pale eye, heavy black bill and
-       white throat, after the real bird, tipped up slightly; the bubble is
-       purple, lighter at the top. -->
+  <!-- A conversation: a teal message from the right, with a hint of text,
+       and a slate one from the left in front, typing. -->
   <defs>
-    <path id="b" d="M38 10 H90 C107 10 120 23 120 40 V72 C120 89 107 102 90 102 H44 L20 118 L25 100 C14 95 8 84 8 72 V40 C8 23 21 10 38 10 Z"/>
-    <clipPath id="bc"><use href="#b"/></clipPath>
-    <clipPath id="hc"><circle cx="38" cy="54" r="23"/></clipPath>
-    <linearGradient id="g" x1="0" y1="10" x2="0" y2="118" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f0b3f5"/><stop offset="1" stop-color="#c061cb"/></linearGradient>
-    <linearGradient id="hl" x1="0" y1="10" x2="0" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="14" x2="0" y2="69" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a3e9df"/><stop offset="1" stop-color="#26a597"/>
+    </linearGradient>
+    <linearGradient id="slate" x1="0" y1="50" x2="0" y2="111" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#cbd5df"/><stop offset="1" stop-color="#6f8599"/>
+    </linearGradient>
+    <linearGradient id="teal-rim" x1="0" y1="14" x2="0" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="slate-rim" x1="0" y1="50" x2="0" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <path id="back" d="M32 14 H79 C98.68 14 103 18.32 103 38 V40 C103 59.68 98.68 64 79 64 H20 L8 69 V38 C8 18.32 12.32 14 32 14 Z"/>
+    <path id="front" d="M32 50 H79 C98.68 50 103 54.32 103 74 V82 C103 101.68 98.68 106 79 106 H20 L8 111 V74 C8 54.32 12.32 50 32 50 Z"/>
+    <clipPath id="back-clip"><use href="#back"/></clipPath>
+    <clipPath id="front-clip"><use href="#front"/></clipPath>
   </defs>
-  <use href="#b" fill="#9141ac" transform="translate(0 6)"/>
-  <use href="#b" fill="url(#g)"/>
-  <use href="#b" fill="none" stroke="url(#hl)" stroke-width="4" clip-path="url(#bc)"/>
-  <g transform="translate(3 5)" opacity="0.45"><g transform="translate(50 58) rotate(-15) scale(1.25) translate(-38 -54)" fill="#9141ac"><circle cx="38" cy="54" r="23"/><path d="M57 43.5 Q70 43.5 78.5 50 Q81.5 53.5 78 55 L57 61 Z"/></g></g>
-  <g transform="translate(50 58) rotate(-15) scale(1.25) translate(-38 -54)">
-    <g clip-path="url(#hc)">
-      <rect x="10" y="26" width="60" height="60" fill="#5e5c64"/>
-      <circle cx="33" cy="33" r="24" fill="#504f56"/>
-      <ellipse cx="52" cy="75" rx="15" ry="9" transform="rotate(-20 52 75)" fill="#f6f5f4"/>
-      
-    </g>
-    <path d="M57 43.5 Q70 43.5 78.5 50 Q81.5 53.5 78 55 Q77.5 53.5 75 53.5 L57 54 Z" fill="#241f31"/>
-    <path d="M57 54 L75 53.5 Q67 59 57 61 Z" fill="#3d3846"/>
-    <path d="M60 45.5 Q70 46 77 50.5" fill="none" stroke="#77767b" stroke-width="1" stroke-linecap="round"/>
-    <circle cx="45" cy="47" r="5.6" fill="#deddda"/>
-    <circle cx="45" cy="47" r="4.6" fill="#d8d3a4"/>
-    <circle cx="45.4" cy="47" r="2.4" fill="#1a1a1e"/>
-    <circle cx="46.4" cy="46" r="1" fill="#fff"/>
+
+  <!-- Behind: teal, from the right. -->
+  <g transform="translate(128 0) scale(-1 1)">
+    <use href="#back" fill="#1b766c" transform="translate(0 6)"/>
+    <use href="#back" fill="url(#teal)"/>
+    <use href="#back" fill="none" stroke="url(#teal-rim)" stroke-width="4" clip-path="url(#back-clip)"/>
+  </g>
+  <g fill="#fff" fill-opacity="0.6">
+    <rect x="58.7" y="25" width="48.3" height="6" rx="3"/>
+    <rect x="73.9" y="36" width="33.1" height="6" rx="3"/>
+    <rect x="64.2" y="47" width="42.8" height="6" rx="3"/>
+  </g>
+
+  <!-- In front: slate, from the left. -->
+  <use href="#front" fill="#4b5d6e" transform="translate(0 6)"/>
+  <use href="#front" fill="url(#slate)"/>
+  <use href="#front" fill="none" stroke="url(#slate-rim)" stroke-width="4" clip-path="url(#front-clip)"/>
+  <g fill="#fff">
+    <circle cx="38.5" cy="76" r="5.5" fill-opacity="0.95"/>
+    <circle cx="55.5" cy="79" r="5.5" fill-opacity="0.6"/>
+    <circle cx="72.5" cy="79" r="5.5" fill-opacity="0.4"/>
   </g>
 </svg>

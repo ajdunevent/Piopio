@@ -890,6 +890,15 @@ pub fn title_of(row: Option<&RoomRow>, peer: &str) -> String {
         .to_owned()
 }
 
+/// What one of our rooms is called (see [`title_of`]).
+pub async fn title(session: &Shared, room: &BareJid) -> String {
+    let row = match session.rooms.get(room.as_str()).await {
+        Some(live) => session.store.room(live.conversation).await.ok().flatten(),
+        None => None,
+    };
+    title_of(row.as_ref(), room.as_str())
+}
+
 /// Tells the room's conversation its title may have changed.
 async fn retitle(session: &Shared, room: &str) {
     let Some(live) = session.rooms.get(room).await else {

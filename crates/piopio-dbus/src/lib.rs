@@ -201,6 +201,14 @@ pub trait Account {
     /// Calls someone; returns the call's path.
     fn start_call(&self, jid: &str, video: bool) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
 
+    /// Starts a group call in one of our group chats; returns the group
+    /// call's path.
+    fn start_group_call(
+        &self,
+        room: &str,
+        video: bool,
+    ) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+
     /// Someone invited us to a group chat.
     #[zbus(signal)]
     fn room_invitation(
@@ -532,6 +540,9 @@ pub const CALL_API_VERSION: u32 = 1;
 pub trait Call {
     #[zbus(property)]
     fn peer(&self) -> zbus::Result<String>;
+    /// Their name in the roster, else their address.
+    #[zbus(property)]
+    fn peer_name(&self) -> zbus::Result<String>;
     /// incoming or outgoing.
     #[zbus(property)]
     fn direction(&self) -> zbus::Result<String>;
@@ -559,6 +570,60 @@ pub trait Call {
 
     #[zbus(property)]
     fn api_version(&self) -> zbus::Result<u32>;
+    /// The other side's camera is off.
+    #[zbus(property)]
+    fn peer_video_muted(&self) -> zbus::Result<bool>;
+    /// Our camera is off, or on again; the other side is told.
+    fn set_video_muted(&self, muted: bool) -> zbus::Result<()>;
+    /// Those of their videos they've muted, by content name (the media
+    /// line's id).
+    #[zbus(property)]
+    fn peer_muted_videos(&self) -> zbus::Result<Vec<String>>;
+    /// Their microphone is muted.
+    #[zbus(property)]
+    fn peer_audio_muted(&self) -> zbus::Result<bool>;
+    /// Our microphone is muted, or not any more; the other side is told.
+    fn set_audio_muted(&self, muted: bool) -> zbus::Result<()>;
+    /// The group call it's one of, else "/".
+    #[zbus(property)]
+    fn group(&self) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+}
+
+/// Client side of `net.dunevent.Piopio.GroupCall`, at
+/// `<account>/groupcall/<n>`: a call with several people, one `Call` to
+/// each (which need no answering: [`CallProxy::accept`] asks for the
+/// offer).
+#[zbus::proxy(
+    interface = "net.dunevent.Piopio.GroupCall",
+    default_service = "net.dunevent.Piopio.Daemon"
+)]
+pub trait GroupCall {
+    /// The group chat (or contact) it's with.
+    #[zbus(property)]
+    fn chat(&self) -> zbus::Result<String>;
+    /// What the group chat is called.
+    #[zbus(property)]
+    fn title(&self) -> zbus::Result<String>;
+    /// incoming or outgoing.
+    #[zbus(property)]
+    fn direction(&self) -> zbus::Result<String>;
+    /// ringing, calling, joining, active or ended.
+    #[zbus(property)]
+    fn state(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn end_reason(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn video(&self) -> zbus::Result<bool>;
+    /// The call with each person in it.
+    #[zbus(property)]
+    fn calls(&self) -> zbus::Result<Vec<zbus::zvariant::OwnedObjectPath>>;
+    #[zbus(property)]
+    fn api_version(&self) -> zbus::Result<u32>;
+
+    /// Joins the call (an invite).
+    fn accept(&self) -> zbus::Result<()>;
+    /// Declines, or leaves.
+    fn hangup(&self) -> zbus::Result<()>;
 }
 
 #[cfg(test)]

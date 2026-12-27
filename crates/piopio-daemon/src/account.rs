@@ -242,6 +242,26 @@ impl AccountObject {
             .map_err(|e| zbus::fdo::Error::Failed(format!("{e:#}")))
     }
 
+    /// Starts a group call in one of our group chats: an invite goes to
+    /// the chat. Returns the `net.dunevent.Piopio.GroupCall` object.
+    async fn start_group_call(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        room: &str,
+        video: bool,
+    ) -> zbus::fdo::Result<OwnedObjectPath> {
+        access::check(&header)?;
+        let chat: BareJid = room.parse().map_err(|e: tokio_xmpp::jid::Error| {
+            zbus::fdo::Error::InvalidArgs(fill(
+                &gettext("not a valid address: {error}"),
+                &[("error", &e.to_string())],
+            ))
+        })?;
+        crate::groupcall::start(&self.session, chat, video)
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(format!("{e:#}")))
+    }
+
     /// Someone invited us to a group chat (room, who, reason, password).
     #[zbus(signal)]
     pub async fn room_invitation(

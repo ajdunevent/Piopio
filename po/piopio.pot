@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Piopio\n"
 "Report-Msgid-Bugs-To: https://dev.dunevent.net/aj/Piopio/issues\n"
-"POT-Creation-Date: 2026-12-26 11:43-0600\n"
+"POT-Creation-Date: 2026-12-27 13:14-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -20,40 +20,41 @@ msgstr ""
 
 #: crates/piopio-daemon/src/account.rs:208
 #: crates/piopio-daemon/src/account.rs:236
-#: crates/piopio-daemon/src/account.rs:306
-#: crates/piopio-daemon/src/account.rs:444
+#: crates/piopio-daemon/src/account.rs:256
+#: crates/piopio-daemon/src/account.rs:326
+#: crates/piopio-daemon/src/account.rs:464
 #: crates/piopio-daemon/src/daemon.rs:100
 #: crates/piopio-daemon/src/roster.rs:244
 msgid "not a valid address: {error}"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:277
+#: crates/piopio-daemon/src/account.rs:297
 msgid "the server can't store pictures (no PEP)"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:312
+#: crates/piopio-daemon/src/account.rs:332
 msgid "a room's address looks like room@conference.example.org"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:344
+#: crates/piopio-daemon/src/account.rs:364
 msgid "the password is empty"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:349
+#: crates/piopio-daemon/src/account.rs:369
 msgid "your server doesn’t let you change your password from here"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:371
-#: crates/piopio-daemon/src/account.rs:460
+#: crates/piopio-daemon/src/account.rs:391
+#: crates/piopio-daemon/src/account.rs:480
 #: crates/piopio-daemon/src/roster.rs:267
 msgid "the server refused: {error}"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:449
+#: crates/piopio-daemon/src/account.rs:469
 msgid "the account is offline"
 msgstr ""
 
-#: crates/piopio-daemon/src/account.rs:453
+#: crates/piopio-daemon/src/account.rs:473
 msgid "the server doesn't support blocking"
 msgstr ""
 
@@ -71,8 +72,8 @@ msgid_plural "{count} unread messages"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/piopio-daemon/src/background.rs:42 crates/piopio/src/calls.rs:174
-#: crates/piopio/src/calls.rs:273 crates/piopio/src/dialogs.rs:629
+#: crates/piopio-daemon/src/background.rs:42 crates/piopio/src/calls.rs:902
+#: crates/piopio/src/dialogs.rs:629
 msgid "Connecting…"
 msgstr ""
 
@@ -91,7 +92,9 @@ msgstr[1] ""
 msgid "Connected"
 msgstr ""
 
-#: crates/piopio-daemon/src/busy.rs:92 crates/piopio-daemon/src/jingle.rs:153
+#: crates/piopio-daemon/src/busy.rs:92
+#: crates/piopio-daemon/src/groupcall.rs:208
+#: crates/piopio-daemon/src/jingle.rs:193
 msgid "Piopio is restarting after an update; try again in a moment"
 msgstr ""
 
@@ -103,108 +106,144 @@ msgstr ""
 msgid "{address} is already added"
 msgstr ""
 
-#: crates/piopio-daemon/src/jingle.rs:633
-msgid "the call is over"
+#: crates/piopio-daemon/src/groupcall.rs:212
+msgid "group calls are made in group chats"
 msgstr ""
 
-#: crates/piopio-daemon/src/jingle.rs:699
+#: crates/piopio-daemon/src/groupcall.rs:215
+msgid "you aren’t in this group chat"
+msgstr ""
+
+#: crates/piopio-daemon/src/groupcall.rs:627
+#: crates/piopio-daemon/src/jingle.rs:1438
 msgid "there is nothing to answer"
 msgstr ""
 
-#: crates/piopio-daemon/src/jingle.rs:831
+#: crates/piopio-daemon/src/groupcall.rs:900
+#: crates/piopio-daemon/src/jingle.rs:1255
+msgid "the call is over"
+msgstr ""
+
+#: crates/piopio-daemon/src/jingle.rs:1590
 msgid "not an ICE candidate"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:1888
+#: crates/piopio-daemon/src/messages.rs:1899
 msgid "this conversation has no valid peer"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:1967
+#: crates/piopio-daemon/src/messages.rs:1978
 msgid "you are not in this room"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:1975
-#: crates/piopio-daemon/src/messages.rs:2266
+#: crates/piopio-daemon/src/messages.rs:1986
+#: crates/piopio-daemon/src/messages.rs:2277
 msgid "unknown message id"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2308
+#: crates/piopio-daemon/src/messages.rs:2319
 msgid "the message is empty"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2318
+#: crates/piopio-daemon/src/messages.rs:2329
 msgid "reply-to is a string"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2439
+#: crates/piopio-daemon/src/messages.rs:2450
 msgid "the file can’t be read: {error}"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2445
+#: crates/piopio-daemon/src/messages.rs:2456
 msgid "the file is too large"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2467
+#: crates/piopio-daemon/src/messages.rs:2478
 msgid "the file is larger than your server allows ({size} MB)"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2629
+#: crates/piopio-daemon/src/messages.rs:2640
 msgid "the message has no file"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2671
+#: crates/piopio-daemon/src/messages.rs:2682
 msgid "a correction can't be empty; retract the message instead"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2680
+#: crates/piopio-daemon/src/messages.rs:2691
 msgid "only your own messages can be corrected"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2709
+#: crates/piopio-daemon/src/messages.rs:2720
 msgid "the correction could not be sent"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2749
+#: crates/piopio-daemon/src/messages.rs:2760
 msgid "the reaction could not be sent"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2768
+#: crates/piopio-daemon/src/messages.rs:2779
 msgid "the message has no picture"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2804
+#: crates/piopio-daemon/src/messages.rs:2815
 msgid "only your own messages can be retracted"
 msgstr ""
 
-#: crates/piopio-daemon/src/messages.rs:2820
+#: crates/piopio-daemon/src/messages.rs:2831
 msgid "the retraction could not be sent"
 msgstr ""
 
-#: crates/piopio-daemon/src/notify.rs:223 crates/piopio/src/window.rs:1407
+#: crates/piopio-daemon/src/notify.rs:228 crates/piopio/src/window.rs:1861
 msgid "Encrypted message"
 msgstr ""
 
-#: crates/piopio-daemon/src/notify.rs:225
+#: crates/piopio-daemon/src/notify.rs:230
 msgid "Sent a file"
 msgstr ""
 
-#: crates/piopio-daemon/src/notify.rs:275
+#: crates/piopio-daemon/src/notify.rs:280
 msgid "{who} in {room}"
 msgstr ""
 
-#: crates/piopio-daemon/src/notify.rs:293
+#: crates/piopio-daemon/src/notify.rs:298
 msgid "{count} new message"
 msgid_plural "{count} new messages"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/piopio-daemon/src/notify.rs:411
+#: crates/piopio-daemon/src/notify.rs:413 crates/piopio/src/callbar.rs:182
 msgid "Video call"
 msgstr ""
 
-#: crates/piopio-daemon/src/notify.rs:413 crates/piopio/src/calls.rs:140
-#: crates/piopio/src/chat.rs:217
+#: crates/piopio-daemon/src/notify.rs:415 crates/piopio/src/callbar.rs:181
+#: crates/piopio/src/chat.rs:220
 msgid "Call"
+msgstr ""
+
+#: crates/piopio-daemon/src/notify.rs:431 crates/piopio/src/callbar.rs:184
+msgid "Group video call"
+msgstr ""
+
+#: crates/piopio-daemon/src/notify.rs:433 crates/piopio/src/callbar.rs:183
+msgid "Group call"
+msgstr ""
+
+#: crates/piopio-daemon/src/notify.rs:461 crates/piopio/src/callbar.rs:71
+msgid "Decline"
+msgstr ""
+
+#: crates/piopio-daemon/src/notify.rs:467 crates/piopio/src/callbar.rs:94
+msgid "Voice"
+msgstr ""
+
+#: crates/piopio-daemon/src/notify.rs:468 crates/piopio/src/callbar.rs:97
+#: crates/piopio/src/window.rs:1878
+msgid "Video"
+msgstr ""
+
+#: crates/piopio-daemon/src/notify.rs:471 crates/piopio/src/callbar.rs:77
+#: crates/piopio/src/callbar.rs:110
+msgid "Answer"
 msgstr ""
 
 #: crates/piopio-daemon/src/omemo.rs:1230
@@ -215,30 +254,30 @@ msgstr ""
 msgid "unknown device"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:926
+#: crates/piopio-daemon/src/rooms.rs:935
 msgid "You aren’t allowed to do that in this group chat"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:930
+#: crates/piopio-daemon/src/rooms.rs:939
 msgid "A group chat needs at least one owner"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:936
+#: crates/piopio-daemon/src/rooms.rs:945
 msgid "The group chat refused: {error}"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:1361
-#: crates/piopio-daemon/src/rooms.rs:1384
-#: crates/piopio-daemon/src/rooms.rs:1423
-#: crates/piopio-daemon/src/rooms.rs:1452
-#: crates/piopio-daemon/src/rooms.rs:1478
-#: crates/piopio-daemon/src/rooms.rs:1496
-#: crates/piopio-daemon/src/rooms.rs:1518
+#: crates/piopio-daemon/src/rooms.rs:1370
+#: crates/piopio-daemon/src/rooms.rs:1393
+#: crates/piopio-daemon/src/rooms.rs:1432
+#: crates/piopio-daemon/src/rooms.rs:1461
+#: crates/piopio-daemon/src/rooms.rs:1487
+#: crates/piopio-daemon/src/rooms.rs:1505
+#: crates/piopio-daemon/src/rooms.rs:1527
 msgid "not a room"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:1387
-#: crates/piopio-daemon/src/rooms.rs:1499
+#: crates/piopio-daemon/src/rooms.rs:1396
+#: crates/piopio-daemon/src/rooms.rs:1508
 msgid "not a valid JID"
 msgstr ""
 
@@ -264,8 +303,8 @@ msgstr[1] ""
 msgid "_Compress before sending"
 msgstr ""
 
-#: crates/piopio/src/attach.rs:221 crates/piopio/src/capture.rs:1030
-#: crates/piopio/src/chat.rs:1245 crates/piopio/src/chat.rs:3141
+#: crates/piopio/src/attach.rs:221 crates/piopio/src/capture.rs:1679
+#: crates/piopio/src/chat.rs:1263 crates/piopio/src/chat.rs:3166
 #: crates/piopio/src/details.rs:496 crates/piopio/src/dialogs.rs:654
 #: crates/piopio/src/dialogs.rs:708 crates/piopio/src/dialogs.rs:813
 #: crates/piopio/src/encryption.rs:417 crates/piopio/src/members.rs:367
@@ -277,8 +316,8 @@ msgstr ""
 msgid "_Send"
 msgstr ""
 
-#: crates/piopio/src/attach.rs:339 crates/piopio/src/chat.rs:2578
-#: crates/piopio/src/chat.rs:3348
+#: crates/piopio/src/attach.rs:339 crates/piopio/src/chat.rs:2603
+#: crates/piopio/src/chat.rs:3374
 msgid "Not sent: {error}"
 msgstr ""
 
@@ -317,540 +356,624 @@ msgstr ""
 msgid "Not allowed to start at login. See Settings → Apps"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:85
-msgid "Incoming video call"
+#: crates/piopio/src/callbar.rs:139
+msgid "Back to the Call"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:86
-msgid "Incoming call"
-msgstr ""
-
-#: crates/piopio/src/calls.rs:87
-msgid "Calling…"
-msgstr ""
-
-#: crates/piopio/src/calls.rs:93
-msgid "Mute"
-msgstr ""
-
-#: crates/piopio/src/calls.rs:100
-msgid "Decline"
-msgstr ""
-
-#: crates/piopio/src/calls.rs:102
+#: crates/piopio/src/callbar.rs:146 crates/piopio/src/calls.rs:639
 msgid "Hang Up"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:108
-msgid "Answer"
+#: crates/piopio/src/calls.rs:277 crates/piopio/src/window.rs:1273
+msgid "Muted"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:279
+#: crates/piopio/src/calls.rs:543
+msgid "Back to Chats"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:545 crates/piopio/src/calls.rs:900
+msgid "Calling…"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:577
+msgid "What your camera sees"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:600 crates/piopio/src/calls.rs:765
+msgid "Mute"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:610 crates/piopio/src/calls.rs:1556
+msgid "Turn Camera Off"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:621
+msgid "Choose Microphone"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:622
+msgid "Choose Camera"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:637 crates/piopio/src/calls.rs:1572
+msgid "Share Screen"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:659
+msgid "_Stop"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:669
+msgid "You’re sharing your screen"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:763
+msgid "Unmute"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:886
 msgid "Call ended"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:280
+#: crates/piopio/src/calls.rs:887
 msgid "Declined"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:281
+#: crates/piopio/src/calls.rs:888
 msgid "Missed call"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:282
+#: crates/piopio/src/calls.rs:889
 msgid "Answered on another device"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:283
+#: crates/piopio/src/calls.rs:890
+msgid "The call is full"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:891
 msgid "Call ended: {reason}"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:312
-msgid "Calls don’t work here: {error}"
+#: crates/piopio/src/calls.rs:899
+msgid "Waiting for others…"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:344
-msgid "The connection failed"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:343
-msgid "The camera is being used by another app."
-msgstr ""
-
-#: crates/piopio/src/capture.rs:345
-msgid "Piopio isn't allowed to use the camera."
-msgstr ""
-
-#: crates/piopio/src/capture.rs:351
-msgid "No camera was found."
-msgstr ""
-
-#: crates/piopio/src/capture.rs:353
-msgid "The camera didn't respond."
-msgstr ""
-
-#: crates/piopio/src/capture.rs:355
-msgid "The camera couldn't be started."
-msgstr ""
-
-#: crates/piopio/src/capture.rs:744 crates/piopio/src/capture.rs:792
-msgid "Take Photo"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:745
-msgid "Record Video"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:761
-msgid "Starting the camera…"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:767
-msgid "_Copy Details"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:774
-msgid "Copied"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:778
-msgid "Camera Unavailable"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:793
-msgid "Start Recording"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:958
-msgid "Stop Recording"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:975
-msgid "Saving…"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:1006
-msgid "Couldn't save the recording"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:1020
-msgid "Starting…"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:1035
-msgid "_Done"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:1063
-msgid "Record Audio"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:1130
-msgid "No Microphone"
-msgstr ""
-
-#: crates/piopio/src/capture.rs:1162
-msgid "Recording Stopped"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:55 crates/piopio/src/chat.rs:3694
-#: crates/piopio/src/window.rs:990
-msgid "Typing…"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:186 crates/piopio/src/details.rs:201
-msgid "Conversation Details"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:190 crates/piopio/src/chat.rs:804
-msgid "Occupants"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:198
-msgid "Conversation _Details…"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:201 crates/piopio/src/details.rs:535
-msgid "_Delete Conversation…"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:204
-msgid "Conversation Menu"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:210 crates/piopio/src/chat.rs:355
-msgid "Search Conversation"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:259
-msgid "Cancel"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:279
-msgid "Send"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:290 crates/piopio/src/chat.rs:1388
-#: crates/piopio/src/chat.rs:1436
-msgid "Encrypted"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:307
-msgid "Share"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:347
-msgid "You blocked this contact. Their messages don’t reach you."
-msgstr ""
-
-#: crates/piopio/src/chat.rs:349 crates/piopio/src/details.rs:474
-msgid "_Unblock"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:394
-msgid "No Results"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:395
-msgid "Only messages on this device are searched"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:786 crates/piopio/src/chat.rs:923
-msgid "Leave"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:823 crates/piopio/src/chat.rs:952
-msgid "View People"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:918
+#: crates/piopio/src/calls.rs:901 crates/piopio/src/chat.rs:930
 msgid "Joining…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:920
+#: crates/piopio/src/calls.rs:912
+msgid "Nobody else is here"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1111
+msgid "Calls don’t work here: {error}"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1154
+msgid "That microphone stopped working; using the usual one"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1274
+msgid "The connection failed"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1558
+msgid "Turn Camera On"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1570
+msgid "Stop Sharing"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1628
+msgid "In a call"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1731
+msgid "Couldn’t use that microphone"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1868
+msgid "The camera couldn't be started"
+msgstr ""
+
+#: crates/piopio/src/calls.rs:1969 crates/piopio/src/calls.rs:2031
+msgid "The screen couldn't be shared"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:167
+msgid "Front Camera"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:168
+msgid "Back Camera"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:169
+msgid "Camera {n}"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:555
+msgid "The camera is being used by another app."
+msgstr ""
+
+#: crates/piopio/src/capture.rs:557
+msgid "Piopio isn't allowed to use the camera."
+msgstr ""
+
+#: crates/piopio/src/capture.rs:563
+msgid "No camera was found."
+msgstr ""
+
+#: crates/piopio/src/capture.rs:565
+msgid "The camera didn't respond."
+msgstr ""
+
+#: crates/piopio/src/capture.rs:567
+msgid "The camera couldn't be started."
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1249 crates/piopio/src/capture.rs:1297
+msgid "Take Photo"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1250
+msgid "Record Video"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1266
+msgid "Starting the camera…"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1272
+msgid "_Copy Details"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1279
+msgid "Copied"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1283
+msgid "Camera Unavailable"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1298
+msgid "Start Recording"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1318
+msgid "Switch Camera"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1594
+msgid "Stop Recording"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1612
+msgid "Saving…"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1643
+msgid "Couldn't save the recording"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1669
+msgid "Starting…"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1684
+msgid "_Done"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1712
+msgid "Record Audio"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1774
+msgid "No Microphone"
+msgstr ""
+
+#: crates/piopio/src/capture.rs:1806
+msgid "Recording Stopped"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:55 crates/piopio/src/chat.rs:3720
+#: crates/piopio/src/window.rs:1313
+msgid "Typing…"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:189 crates/piopio/src/details.rs:201
+msgid "Conversation Details"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:193 crates/piopio/src/chat.rs:816
+msgid "Occupants"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:201
+msgid "Conversation _Details…"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:204 crates/piopio/src/details.rs:535
+msgid "_Delete Conversation…"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:207
+msgid "Conversation Menu"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:213 crates/piopio/src/chat.rs:356
+msgid "Search Conversation"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:262
+msgid "Cancel"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:282
+msgid "Send"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:293 crates/piopio/src/chat.rs:1406
+#: crates/piopio/src/chat.rs:1461
+msgid "Encrypted"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:310
+msgid "Share"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:348
+msgid "You blocked this contact. Their messages don’t reach you."
+msgstr ""
+
+#: crates/piopio/src/chat.rs:350 crates/piopio/src/details.rs:474
+msgid "_Unblock"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:395
+msgid "No Results"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:396
+msgid "Only messages on this device are searched"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:729 crates/piopio/src/chat.rs:1068
+msgid "_Voice Call"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:730 crates/piopio/src/chat.rs:1071
+msgid "V_ideo Call"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:798 crates/piopio/src/chat.rs:935
+msgid "Leave"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:835 crates/piopio/src/chat.rs:964
+msgid "View People"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:932
 msgid "You left this group chat"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:925 crates/piopio/src/dialogs.rs:211
-#: crates/piopio/src/window.rs:551
+#: crates/piopio/src/chat.rs:937 crates/piopio/src/dialogs.rs:211
+#: crates/piopio/src/window.rs:891
 msgid "Join"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:936
+#: crates/piopio/src/chat.rs:948
 msgid "{count} online now"
 msgid_plural "{count} online now"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/piopio/src/chat.rs:950
+#: crates/piopio/src/chat.rs:962
 msgid "View All Members"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:967 crates/piopio/src/members.rs:119
+#: crates/piopio/src/chat.rs:979 crates/piopio/src/members.rs:119
 msgid "Owner"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:969 crates/piopio/src/members.rs:120
+#: crates/piopio/src/chat.rs:981 crates/piopio/src/members.rs:120
 msgid "Admin"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1011
+#: crates/piopio/src/chat.rs:1029
 msgid "Couldn’t call: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1050
-msgid "_Voice Call"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:1053
-msgid "V_ideo Call"
-msgstr ""
-
-#: crates/piopio/src/chat.rs:1230
+#: crates/piopio/src/chat.rs:1248
 msgid "Leave and Delete Group Chat?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1232
+#: crates/piopio/src/chat.rs:1250
 msgid "Delete Conversation?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1236
+#: crates/piopio/src/chat.rs:1254
 msgid ""
 "You leave the group chat, it is removed from your other devices’ bookmarks, "
 "and its history is deleted from this computer."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1240
+#: crates/piopio/src/chat.rs:1258
 msgid ""
 "Its history is deleted from this computer. It comes back if they write again."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1246 crates/piopio/src/chat.rs:3142
+#: crates/piopio/src/chat.rs:1264 crates/piopio/src/chat.rs:3167
 msgid "_Delete"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1393 crates/piopio/src/chat.rs:1418
-#: crates/piopio/src/chat.rs:1437
+#: crates/piopio/src/chat.rs:1411 crates/piopio/src/chat.rs:1443
+#: crates/piopio/src/chat.rs:1462
 msgid "Not Encrypted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1403
+#: crates/piopio/src/chat.rs:1427
 msgid ""
 "Only private group chats can be encrypted. Everyone in this one can read "
 "messages without a key."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1405
+#: crates/piopio/src/chat.rs:1430
 msgid "Their apps don’t support OMEMO, so messages can’t be encrypted."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1562 crates/piopio/src/chat.rs:1730
+#: crates/piopio/src/chat.rs:1587 crates/piopio/src/chat.rs:1755
 msgid "You"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1769
+#: crates/piopio/src/chat.rs:1794
 msgid "The message replied to isn’t in this chat’s history"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1830
+#: crates/piopio/src/chat.rs:1855
 msgid "Go to the First Reply"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1832 crates/piopio/src/chat.rs:2134
+#: crates/piopio/src/chat.rs:1857 crates/piopio/src/chat.rs:2159
 msgid "Go to Reply"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1971
+#: crates/piopio/src/chat.rs:1996
 msgid "Message Menu"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2031
+#: crates/piopio/src/chat.rs:2056
 msgid "Go to Message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2049
+#: crates/piopio/src/chat.rs:2074
 msgid "This message was deleted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2052
+#: crates/piopio/src/chat.rs:2077
 msgid "This message was encrypted for other devices and can’t be read here."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2163
+#: crates/piopio/src/chat.rs:2188
 msgid "edited"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2172
+#: crates/piopio/src/chat.rs:2197
 msgid "Sent from a device you haven’t trusted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2181
+#: crates/piopio/src/chat.rs:2206
 msgid "Not encrypted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2371
+#: crates/piopio/src/chat.rs:2396
 msgid "Play Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2434
+#: crates/piopio/src/chat.rs:2459
 msgid "Uploading…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2435
+#: crates/piopio/src/chat.rs:2460
 msgid "Downloading…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2436
+#: crates/piopio/src/chat.rs:2461
 msgid "Couldn’t transfer the file"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2454
+#: crates/piopio/src/chat.rs:2479
 msgid "Open"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2464
+#: crates/piopio/src/chat.rs:2489
 msgid "Download"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2508
+#: crates/piopio/src/chat.rs:2533
 msgid "Hidden Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2510
+#: crates/piopio/src/chat.rs:2535
 msgid "Hidden Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2517
+#: crates/piopio/src/chat.rs:2542
 msgid "Click to show"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2617
+#: crates/piopio/src/chat.rs:2642
 msgid "Share Files"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2685
+#: crates/piopio/src/chat.rs:2710
 msgid "Remove your reaction"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2687
+#: crates/piopio/src/chat.rs:2712
 msgid "React with this too"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2796
+#: crates/piopio/src/chat.rs:2821
 msgid "React"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2811
+#: crates/piopio/src/chat.rs:2836
 msgid "More Reactions"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2855 crates/piopio/src/chat.rs:2893
+#: crates/piopio/src/chat.rs:2880 crates/piopio/src/chat.rs:2918
 msgid "Quote"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2866
+#: crates/piopio/src/chat.rs:2891
 msgid "Copy"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2879
+#: crates/piopio/src/chat.rs:2904
 msgid "Reply"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2926
+#: crates/piopio/src/chat.rs:2951
 msgid "Copy Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2931
+#: crates/piopio/src/chat.rs:2956
 msgid "Save…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2939
+#: crates/piopio/src/chat.rs:2964
 msgid "Copy Text"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2950
+#: crates/piopio/src/chat.rs:2975
 msgid "Edit"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2957
+#: crates/piopio/src/chat.rs:2982
 msgid "Delete for Everyone"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2990
+#: crates/piopio/src/chat.rs:3015
 msgid "Couldn’t copy the picture: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3004
+#: crates/piopio/src/chat.rs:3029
 msgid "Save File"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3026
+#: crates/piopio/src/chat.rs:3051
 msgid "Saved"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3028
+#: crates/piopio/src/chat.rs:3053
 msgid "Couldn’t save the file: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3051
+#: crates/piopio/src/chat.rs:3076
 msgid "Replying to “{message}”"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3059
+#: crates/piopio/src/chat.rs:3084
 msgid "Editing message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3123
+#: crates/piopio/src/chat.rs:3148
 msgid "Reaction not sent: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3135
+#: crates/piopio/src/chat.rs:3160
 msgid "Delete for Everyone?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3137
+#: crates/piopio/src/chat.rs:3162
 msgid ""
 "The message is removed here and for everyone whose app supports it. Others "
 "may already have read it."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3156
+#: crates/piopio/src/chat.rs:3181
 msgid "Not deleted: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3385 crates/piopio/src/window.rs:1434
+#: crates/piopio/src/chat.rs:3411 crates/piopio/src/window.rs:1888
 msgid "Location"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3394 crates/piopio/src/location.rs:202
+#: crates/piopio/src/chat.rs:3420 crates/piopio/src/location.rs:202
 msgid "Within {metres} m"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3414
+#: crates/piopio/src/chat.rs:3440
 msgid "Open in Maps"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3427
+#: crates/piopio/src/chat.rs:3453
 msgid "Copy Coordinates"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3569
+#: crates/piopio/src/chat.rs:3595
 msgid "Choose _File…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3571
+#: crates/piopio/src/chat.rs:3597
 msgid "Take _Photo…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3574
+#: crates/piopio/src/chat.rs:3600
 msgid "Record _Audio…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3577
+#: crates/piopio/src/chat.rs:3603
 msgid "Record _Video…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3579
+#: crates/piopio/src/chat.rs:3605
 msgid "_Location…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3624
+#: crates/piopio/src/chat.rs:3650
 msgid "Show Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3625
+#: crates/piopio/src/chat.rs:3651
 msgid "Hide Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3626
+#: crates/piopio/src/chat.rs:3652
 msgid "Show Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3627
+#: crates/piopio/src/chat.rs:3653
 msgid "Hide Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3807
+#: crates/piopio/src/chat.rs:3836
 msgid "Message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4024
+#: crates/piopio/src/chat.rs:4065
 msgid "Sending"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4025
+#: crates/piopio/src/chat.rs:4066
 msgid "Sent to the server"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4026
+#: crates/piopio/src/chat.rs:4067
 msgid "Delivered"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4027
+#: crates/piopio/src/chat.rs:4068
 msgid "Read"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4028
+#: crates/piopio/src/chat.rs:4069
 msgid "Not sent"
 msgstr ""
 
@@ -1036,7 +1159,7 @@ msgid "Log In"
 msgstr ""
 
 #: crates/piopio/src/dialogs.rs:69 crates/piopio/src/dialogs.rs:469
-#: crates/piopio/src/window.rs:105
+#: crates/piopio/src/window.rs:236
 msgid "Add Account"
 msgstr ""
 
@@ -1094,6 +1217,7 @@ msgid "New Chat"
 msgstr ""
 
 #: crates/piopio/src/dialogs.rs:465 crates/piopio/src/dialogs.rs:478
+#: crates/piopio/src/window.rs:1633
 msgid "Accounts"
 msgstr ""
 
@@ -1193,7 +1317,7 @@ msgstr ""
 msgid "_Don’t show this again"
 msgstr ""
 
-#: crates/piopio/src/dialogs.rs:813 crates/piopio/src/window.rs:154
+#: crates/piopio/src/dialogs.rs:813 crates/piopio/src/window.rs:287
 msgid "_Quit"
 msgstr ""
 
@@ -1399,7 +1523,7 @@ msgstr ""
 msgid "Location Unavailable"
 msgstr ""
 
-#: crates/piopio/src/main.rs:198
+#: crates/piopio/src/main.rs:222
 msgid "Add an account first"
 msgstr ""
 
@@ -1622,102 +1746,126 @@ msgstr ""
 msgid "Let contacts see when you’ve read their messages"
 msgstr ""
 
-#: crates/piopio/src/window.rs:101
-msgid "Welcome to Piopio"
+#: crates/piopio/src/window.rs:73
+msgid "All Chats"
 msgstr ""
 
-#: crates/piopio/src/window.rs:102
-msgid "Add your XMPP account to start chatting."
+#: crates/piopio/src/window.rs:74
+msgid "Unread"
 msgstr ""
 
-#: crates/piopio/src/window.rs:114
-msgid "No Chats Yet"
-msgstr ""
-
-#: crates/piopio/src/window.rs:115
-msgid "Start one with the + button."
-msgstr ""
-
-#: crates/piopio/src/window.rs:149
-msgid "_Preferences"
-msgstr ""
-
-#: crates/piopio/src/window.rs:150
-msgid "_Accounts"
-msgstr ""
-
-#: crates/piopio/src/window.rs:151
-msgid "_About Piopio"
-msgstr ""
-
-#: crates/piopio/src/window.rs:157
-msgid "_New Chat…"
-msgstr ""
-
-#: crates/piopio/src/window.rs:158
-msgid "_Join Group Chat…"
-msgstr ""
-
-#: crates/piopio/src/window.rs:163
-msgid "New"
-msgstr ""
-
-#: crates/piopio/src/window.rs:170
-msgid "Main Menu"
-msgstr ""
-
-#: crates/piopio/src/window.rs:192
-msgid "No Chat Selected"
-msgstr ""
-
-#: crates/piopio/src/window.rs:210
-msgid "Piopio"
-msgstr ""
-
-#: crates/piopio/src/window.rs:486
-msgid "Can't Reach the Piopio Service"
-msgstr ""
-
-#: crates/piopio/src/window.rs:546
-msgid "{who} invited you to {room}"
-msgstr ""
-
-#: crates/piopio/src/window.rs:685
-msgid "Connecting {address}…"
-msgstr ""
-
-#: crates/piopio/src/window.rs:950
-msgid "Muted"
-msgstr ""
-
-#: crates/piopio/src/window.rs:952
+#: crates/piopio/src/window.rs:75 crates/piopio/src/window.rs:1275
 msgid "Pinned"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1346
+#: crates/piopio/src/window.rs:232
+msgid "Welcome to Piopio"
+msgstr ""
+
+#: crates/piopio/src/window.rs:233
+msgid "Add your XMPP account to start chatting."
+msgstr ""
+
+#: crates/piopio/src/window.rs:245
+msgid "No Chats Yet"
+msgstr ""
+
+#: crates/piopio/src/window.rs:246 crates/piopio/src/window.rs:1669
+msgid "Start one with the + button."
+msgstr ""
+
+#: crates/piopio/src/window.rs:282
+msgid "_Preferences"
+msgstr ""
+
+#: crates/piopio/src/window.rs:283
+msgid "_Accounts"
+msgstr ""
+
+#: crates/piopio/src/window.rs:284
+msgid "_About Piopio"
+msgstr ""
+
+#: crates/piopio/src/window.rs:290
+msgid "_New Chat…"
+msgstr ""
+
+#: crates/piopio/src/window.rs:291
+msgid "_Join Group Chat…"
+msgstr ""
+
+#: crates/piopio/src/window.rs:305
+msgid "Choose Chats"
+msgstr ""
+
+#: crates/piopio/src/window.rs:312
+msgid "New"
+msgstr ""
+
+#: crates/piopio/src/window.rs:319
+msgid "Main Menu"
+msgstr ""
+
+#: crates/piopio/src/window.rs:343
+msgid "No Chat Selected"
+msgstr ""
+
+#: crates/piopio/src/window.rs:361
+msgid "Piopio"
+msgstr ""
+
+#: crates/piopio/src/window.rs:825
+msgid "Can't Reach the Piopio Service"
+msgstr ""
+
+#: crates/piopio/src/window.rs:886
+msgid "{who} invited you to {room}"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1025
+msgid "Connecting {address}…"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1629
+msgid "All Accounts"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1642
+msgid "{chats} · {account}"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1661
+msgid "No Unread Chats"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1662
+msgid "No Pinned Chats"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1663
+msgid "No Chats"
+msgstr ""
+
+#: crates/piopio/src/window.rs:1800
 msgid "Draft:"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1405
+#: crates/piopio/src/window.rs:1859
 msgid "Message deleted"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1422
+#: crates/piopio/src/window.rs:1876
 msgid "Image"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1424
-msgid "Video"
-msgstr ""
-
-#: crates/piopio/src/window.rs:1428
+#: crates/piopio/src/window.rs:1882
 msgid "Audio"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1430
+#: crates/piopio/src/window.rs:1884
 msgid "File"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1442
+#: crates/piopio/src/window.rs:1896
 msgid "Me: {message}"
 msgstr ""

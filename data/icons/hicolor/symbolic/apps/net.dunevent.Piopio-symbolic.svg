@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <!-- Piopio's silhouette: the speech bubble with the piopio's head and bill
-       cut out, and its eye. Drawn on the 128 grid, scaled down. -->
+  <!-- Two message bubbles: the one behind, from the right, shows above and
+       beside the one in front, from the left, which has its typing dots cut
+       out. Drawn on the 128 grid, scaled down, with edges on whole pixels. -->
   <g transform="scale(0.125)" fill="#2e3436">
-    <path fill-rule="evenodd" d="M38 10 H90 C107 10 120 23 120 40 V72 C120 89 107 102 90 102 H44 L20 118 L25 100 C14 95 8 84 8 72 V40 C8 23 21 10 38 10 Z
-             M71.76 39.23 Q85.24 34.97 97.61 40.07 Q102.36 43.32 98.62 46.27 Q86.63 54.65 78.71 59.37 A28.75 28.75 0 1 1 71.76 39.23 Z"/>
-    <circle cx="56.19" cy="47.28" r="7"/>
+    <path d="M64 16 C44 16 40 20 40 40 H72 C90 40 96 46 96 64 V66 L120 70 V40 C120 20 116 16 96 16 Z"/>
+    <path fill-rule="evenodd" d="M32 48 H64 C84 48 88 52 88 72 V80 C88 100 84 104 64 104 H20 L8 112 V72 C8 52 12 48 32 48 Z
+             M24 72 A8 8 0 1 0 24 88 A8 8 0 1 0 24 72 Z
+             M48 72 A8 8 0 1 0 48 88 A8 8 0 1 0 48 72 Z
+             M72 72 A8 8 0 1 0 72 88 A8 8 0 1 0 72 72 Z"/>
   </g>
 </svg>

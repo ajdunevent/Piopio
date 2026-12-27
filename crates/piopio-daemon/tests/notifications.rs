@@ -313,3 +313,35 @@ async fn one_notification_per_conversation_read_elsewhere() {
     )
     .await;
 }
+
+/// Quitting withdraws what's showing, so no notification (or badge) is left
+/// to suggest Piopio is still running.
+#[tokio::test]
+async fn quitting_withdraws_notifications() {
+    if test_server().is_none() {
+        eprintln!("PIOPIO_TEST_SERVER not set; skipping");
+        return;
+    }
+    let me = TestDaemon::start().await.unwrap();
+    let friend = TestDaemon::start().await.unwrap();
+    let portal = Portal::default();
+    portal.serve(&me.connection).await;
+    me.add_local("zoe").await;
+    let (_, friend_account) = friend.add_local("abe").await;
+    let chat = friend
+        .conversation(friend_account.start_chat("zoe@localhost").await.unwrap())
+        .await;
+    chat.set_encryption_wanted(false).await.unwrap();
+    chat.send("Still there?", HashMap::new()).await.unwrap();
+    wait_for(30, "a notification", || async {
+        portal.has("Still there?").then_some(())
+    })
+    .await;
+    assert_eq!(portal.showing().len(), 1);
+
+    me.daemon().await.quit().await.unwrap();
+    wait_for(20, "the notification to be withdrawn", || async {
+        portal.showing().is_empty().then_some(())
+    })
+    .await;
+}

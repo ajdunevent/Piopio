@@ -2,6 +2,7 @@ crates/piopio-daemon/src/account.rs
 crates/piopio-daemon/src/background.rs
 crates/piopio-daemon/src/busy.rs
 crates/piopio-daemon/src/daemon.rs
+crates/piopio-daemon/src/groupcall.rs
 crates/piopio-daemon/src/jingle.rs
 crates/piopio-daemon/src/messages.rs
 crates/piopio-daemon/src/notify.rs
@@ -11,6 +12,7 @@ crates/piopio-daemon/src/roster.rs
 crates/piopio/src/animation.rs
 crates/piopio/src/attach.rs
 crates/piopio/src/background.rs
+crates/piopio/src/callbar.rs
 crates/piopio/src/calls.rs
 crates/piopio/src/capture.rs
 crates/piopio/src/chat.rs

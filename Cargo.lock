@@ -1197,6 +1197,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "gstreamer-audio"
+version = "0.25.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "544f14e19e3b7221845be0e5c2f2cf284576b7baa16835ac16def6e734bfa866"
+dependencies = [
+ "cfg-if",
+ "glib",
+ "gstreamer",
+ "gstreamer-audio-sys",
+ "gstreamer-base",
+ "libc",
+ "smallvec",
+]
+
+[[package]]
+name = "gstreamer-audio-sys"
+version = "0.25.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09a010deb715bc29953a07c6714249132e736b3daf3a529e70586b58a7063888"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "gstreamer-base-sys",
+ "gstreamer-sys",
+ "libc",
+ "system-deps 9.0.1",
+]
+
+[[package]]
 name = "gstreamer-base"
 version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,6 +1248,36 @@ dependencies = [
  "glib-sys",
  "gobject-sys",
  "gstreamer-sys",
+ "libc",
+ "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gstreamer-pbutils"
+version = "0.25.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b72d09000974d928f66735a0332fc89af5b12d5d6a5897da29c664718655b72"
+dependencies = [
+ "glib",
+ "gstreamer",
+ "gstreamer-audio",
+ "gstreamer-pbutils-sys",
+ "gstreamer-video",
+ "libc",
+ "thiserror",
+]
+
+[[package]]
+name = "gstreamer-pbutils-sys"
+version = "0.25.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a06c546a11c9fa836a509a0383e7aa5a6d2603a115a2d375608610442b7283c"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "gstreamer-audio-sys",
+ "gstreamer-sys",
+ "gstreamer-video-sys",
  "libc",
  "system-deps 9.0.1",
 ]
@@ -2458,7 +2517,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "piopio"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -2468,6 +2527,7 @@ dependencies = [
  "glib-build-tools",
  "gstreamer",
  "gstreamer-app",
+ "gstreamer-pbutils",
  "gstreamer-video",
  "image",
  "libadwaita",
@@ -2483,17 +2543,18 @@ dependencies = [
 
 [[package]]
 name = "piopio-call"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gstreamer",
  "gstreamer-sdp",
+ "gstreamer-video",
  "gstreamer-webrtc",
 ]
 
 [[package]]
 name = "piopio-daemon"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2530,14 +2591,14 @@ dependencies = [
 
 [[package]]
 name = "piopio-dbus"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "zbus 5.13.2",
 ]
 
 [[package]]
 name = "piopio-omemo"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",

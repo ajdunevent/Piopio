@@ -48,6 +48,43 @@ struct Entry {
     unread: u32,
 }
 
+/// Which chats the list shows, chosen from the menu in its title.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    All,
+    Unread,
+    Pinned,
+}
+
+impl Kind {
+    const ALL: [Self; 3] = [Self::All, Self::Unread, Self::Pinned];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Unread => "unread",
+            Self::Pinned => "pinned",
+        }
+    }
+
+    fn name(self) -> String {
+        match self {
+            Self::All => gettext("All Chats"),
+            Self::Unread => gettext("Unread"),
+            Self::Pinned => gettext("Pinned"),
+        }
+    }
+
+    fn has(self, entry: &Entry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Unread => entry.unread > 0,
+            Self::Pinned => entry.pinned,
+        }
+    }
+}
+
 /// What the window shows about an account.
 pub struct AccountInfo {
     pub path: OwnedObjectPath,
@@ -86,6 +123,100 @@ pub struct Window {
     /// The service's objects are being watched (once: the watch follows
     /// a service that takes over).
     watching: Cell<bool>,
+    /// The call that rings, and the one we're in.
+    call_bars: crate::callbar::CallBars,
+    ringing: RefCell<Option<Ringing>>,
+    call: RefCell<Option<Rc<crate::calls::CallView>>>,
+    /// Which chats the list shows, and from which account ("" for all).
+    kind: Cell<Kind>,
+    only_account: RefCell<String>,
+    /// The title: a menu to choose them.
+    filter_label: gtk::Label,
+    filter_menu: gtk::MenuButton,
+    /// Shown when none of the chats is among those chosen.
+    nothing: adw::StatusPage,
+}
+
+/// A call that rings.
+struct Ringing {
+    path: OwnedObjectPath,
+    shown: crate::callbar::Ringing,
+}
+
+/// What a ringing call or group call shows, and how it stands.
+async fn ringing_call(
+    bus: zbus::Connection,
+    path: OwnedObjectPath,
+) -> zbus::Result<(
+    crate::callbar::Ringing,
+    futures_util::stream::BoxStream<'static, String>,
+    String,
+)> {
+    use futures_util::StreamExt;
+    if crate::calls::is_group(path.as_str()) {
+        let proxy = piopio_dbus::GroupCallProxy::builder(&bus)
+            .path(path)?
+            .build()
+            .await?;
+        let name = proxy.title().await?;
+        let video = proxy.video().await?;
+        let state = proxy.state().await?;
+        let changes = proxy
+            .receive_state_changed()
+            .await
+            .filter_map(|c| async move { c.get().await.ok() })
+            .boxed();
+        Ok((
+            crate::callbar::Ringing {
+                name,
+                video,
+                group: true,
+            },
+            changes,
+            state,
+        ))
+    } else {
+        let proxy = piopio_dbus::CallProxy::builder(&bus)
+            .path(path)?
+            .build()
+            .await?;
+        let name = proxy.peer_name().await.or(proxy.peer().await)?;
+        let video = proxy.video().await?;
+        let state = proxy.state().await?;
+        let changes = proxy
+            .receive_state_changed()
+            .await
+            .filter_map(|c| async move { c.get().await.ok() })
+            .boxed();
+        Ok((
+            crate::callbar::Ringing {
+                name,
+                video,
+                group: false,
+            },
+            changes,
+            state,
+        ))
+    }
+}
+
+/// Declines or hangs up the call or group call at `path`.
+async fn hang_up_at(bus: zbus::Connection, path: OwnedObjectPath) -> zbus::Result<()> {
+    if crate::calls::is_group(path.as_str()) {
+        piopio_dbus::GroupCallProxy::builder(&bus)
+            .path(path)?
+            .build()
+            .await?
+            .hangup()
+            .await
+    } else {
+        piopio_dbus::CallProxy::builder(&bus)
+            .path(path)?
+            .build()
+            .await?
+            .hangup()
+            .await
+    }
 }
 
 impl Window {
@@ -134,6 +265,8 @@ impl Window {
         sidebar_stack.add_named(&loading, Some("loading"));
         sidebar_stack.add_named(&empty, Some("welcome"));
         sidebar_stack.add_named(&no_chats, Some("empty"));
+        let nothing = adw::StatusPage::new();
+        sidebar_stack.add_named(&nothing, Some("nothing"));
         sidebar_stack.add_named(
             &gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
@@ -157,6 +290,22 @@ impl Window {
         new.append(Some(&gettext("_New Chat…")), Some("app.new-chat"));
         new.append(Some(&gettext("_Join Group Chat…")), Some("app.join-room"));
         let header = adw::HeaderBar::new();
+        // The title chooses which chats the list shows.
+        let filter_label = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(3)
+            .max_width_chars(24)
+            .css_classes(["title"])
+            .build();
+        let inside = gtk::Box::builder().spacing(4).build();
+        inside.append(&filter_label);
+        inside.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+        let filter_menu = gtk::MenuButton::builder()
+            .child(&inside)
+            .tooltip_text(gettext("Choose Chats"))
+            .css_classes(["flat"])
+            .build();
+        header.set_title_widget(Some(&filter_menu));
         header.pack_start(
             &gtk::MenuButton::builder()
                 .icon_name("list-add-symbolic")
@@ -177,8 +326,10 @@ impl Window {
 
         // The sidebar's header is flat, the same grey as the list under it;
         // the content side's headers stand out from the page.
+        let call_bars = crate::callbar::CallBars::new();
         let sidebar = adw::ToolbarView::new();
         sidebar.add_top_bar(&header);
+        sidebar.add_top_bar(&call_bars.widget);
         sidebar.add_top_bar(&banner);
         sidebar.set_content(Some(&sidebar_stack));
 
@@ -239,7 +390,17 @@ impl Window {
             viewing: RefCell::default(),
             placeholder,
             watching: Cell::new(false),
+            call_bars,
+            ringing: RefCell::default(),
+            call: RefCell::default(),
+            kind: Cell::default(),
+            only_account: RefCell::default(),
+            filter_label,
+            filter_menu,
+            nothing,
         });
+        this.install_call_actions();
+        this.install_filters();
 
         // Coming back to the window, or to the chat on a narrow one, reads
         // what arrived meanwhile.
@@ -261,6 +422,7 @@ impl Window {
                 }
                 this.read_open_conversation();
                 this.update_typing_rows();
+                this.refilter();
             }
         });
         // Closing: what's being written is kept before the window goes.
@@ -405,6 +567,183 @@ impl Window {
         }
     }
 
+    // --- Calls -----------------------------------------------------------------
+
+    /// The window's call actions, for the call bars' buttons.
+    fn install_call_actions(self: &Rc<Self>) {
+        for name in [
+            "answer-call",
+            "answer-voice",
+            "decline-call",
+            "show-call",
+            "hang-up",
+        ] {
+            let action = gtk::gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |a, _| {
+                let Some(this) = weak.upgrade() else { return };
+                match a.name().as_str() {
+                    "answer-call" => this.answer(None, true),
+                    "answer-voice" => this.answer(None, false),
+                    "decline-call" => this.decline(None),
+                    "show-call" => {
+                        if let Some(call) = this.call.borrow().as_ref() {
+                            call.present(&this);
+                        }
+                        this.show_call_bars();
+                    }
+                    _ => {
+                        if let Some(call) = this.call.borrow().as_ref() {
+                            call.hang_up();
+                        }
+                    }
+                }
+            });
+            self.window.add_action(&action);
+        }
+    }
+
+    /// A call rings: it shows in the call bars, until it's answered, or
+    /// stops ringing (declined, missed, answered on another device).
+    pub async fn ring(self: &Rc<Self>, path: OwnedObjectPath) {
+        if self
+            .ringing
+            .borrow()
+            .as_ref()
+            .is_some_and(|r| r.path == path)
+        {
+            return;
+        }
+        let Ok(bus) = client::bus().await else { return };
+        let p = path.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        // Its state changes come on the D-Bus runtime.
+        client::runtime().spawn(async move {
+            use futures_util::StreamExt;
+            match ringing_call(bus, p).await {
+                Ok((shown, mut changes, state)) => {
+                    let (states_tx, states_rx) = async_channel::unbounded();
+                    let _ = tx.send(Some((shown, state, states_rx))).await;
+                    while let Some(s) = changes.next().await {
+                        if states_tx.send(s).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(_) => {
+                    let _ = tx.send(None).await;
+                }
+            }
+        });
+        let Ok(Some((shown, state, changes))) = rx.recv().await else {
+            return;
+        };
+        if state != "ringing" {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let watched = path.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(state) = changes.recv().await {
+                if state != "ringing" {
+                    break;
+                }
+            }
+            if let Some(this) = weak.upgrade() {
+                this.stop_ringing(&watched);
+            }
+        });
+        *self.ringing.borrow_mut() = Some(Ringing { path, shown });
+        self.show_call_bars();
+    }
+
+    fn stop_ringing(&self, path: &OwnedObjectPath) {
+        let mut ringing = self.ringing.borrow_mut();
+        if ringing.as_ref().is_some_and(|r| r.path == *path) {
+            ringing.take();
+        }
+        drop(ringing);
+        self.show_call_bars();
+    }
+
+    /// Answers the call that rings (or the one at `path`, from a
+    /// notification), with the camera on or off.
+    pub fn answer(self: &Rc<Self>, path: Option<OwnedObjectPath>, camera: bool) {
+        let path = match path {
+            Some(p) => p,
+            None => match self.ringing.borrow().as_ref() {
+                Some(r) => r.path.clone(),
+                None => return,
+            },
+        };
+        self.stop_ringing(&path);
+        self.window.present();
+        // One call at a time: the one going on ends.
+        if let Some(call) = self.call.borrow_mut().take() {
+            call.hang_up();
+        }
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let view =
+                crate::calls::open(&this, path, crate::calls::Start::Answer { camera }).await;
+            this.call.replace(view);
+            this.show_call_bars();
+        });
+    }
+
+    /// Declines the call that rings, or the one at `path`.
+    pub fn decline(&self, path: Option<OwnedObjectPath>) {
+        let path = path.or_else(|| self.ringing.borrow().as_ref().map(|r| r.path.clone()));
+        let Some(path) = path else { return };
+        self.stop_ringing(&path);
+        glib::spawn_future_local(async move {
+            let Ok(bus) = client::bus().await else { return };
+            let _ = run(hang_up_at(bus, path)).await;
+        });
+    }
+
+    /// Calls someone: the call's view opens.
+    pub fn calling(self: &Rc<Self>, path: OwnedObjectPath) {
+        if let Some(call) = self.call.borrow_mut().take() {
+            call.hang_up();
+        }
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let view = crate::calls::open(&this, path, crate::calls::Start::Outgoing).await;
+            this.call.replace(view);
+            this.show_call_bars();
+        });
+    }
+
+    /// The call is over: no more bar for it.
+    pub fn call_ended(&self, call: &crate::calls::CallView) {
+        let mut current = self.call.borrow_mut();
+        if current.as_ref().is_some_and(|c| std::ptr::eq(&**c, call)) {
+            current.take();
+        }
+        drop(current);
+        self.show_call_bars();
+    }
+
+    /// The call bars, in the sidebar and in the open chat (on a phone,
+    /// where the sidebar doesn't show).
+    pub fn show_call_bars(&self) {
+        let ringing = self.ringing.borrow();
+        let ringing = ringing.as_ref().map(|r| &r.shown);
+        let call = self.call.borrow();
+        let going_on = call
+            .as_ref()
+            .filter(|c| !c.is_open() && !c.is_over())
+            .map(|c| (c.name.clone(), c.standing()));
+        let going_on = going_on.as_ref().map(|(n, s)| (n.as_str(), s.as_str()));
+        self.call_bars.show_ringing(ringing);
+        self.call_bars.show_call(going_on);
+        if let Some((_, page)) = &*self.open.borrow() {
+            page.call_bars.show_ringing(ringing);
+            page.call_bars.show_call(going_on);
+        }
+    }
+
     pub fn toast(&self, text: &str) {
         self.toasts.add_toast(adw::Toast::new(text));
     }
@@ -519,6 +858,7 @@ impl Window {
             roster: roster.clone(),
         });
         self.accounts.borrow_mut().push(info.clone());
+        self.show_filters();
 
         // Invitations to group chats → a toast with Join.
         let invitations = {
@@ -722,6 +1062,7 @@ impl Window {
             self.list.remove(&entry.row);
         }
         self.accounts.borrow_mut().clear();
+        self.show_filters();
         self.loaded.set(false);
         self.update_sidebar();
         self.load_with(false).await;
@@ -775,29 +1116,10 @@ impl Window {
                 let path: OwnedObjectPath = path;
                 let has = |name: &str| interfaces.iter().any(|i| i == name);
                 if is_added && crate::calls::is_call(&interfaces) {
-                    // Only ringing incoming calls open by themselves;
-                    // our own outgoing ones are opened where they start.
-                    let bus = client::bus().await.ok();
-                    let p = path.clone();
-                    let ringing = match bus {
-                        Some(bus) => run(async move {
-                            let proxy = piopio_dbus::CallProxy::builder(&bus)
-                                .path(p)?
-                                .build()
-                                .await?;
-                            Ok::<_, zbus::Error>(
-                                proxy.direction().await? == "incoming"
-                                    && proxy.state().await? == "ringing",
-                            )
-                        })
-                        .await
-                        .unwrap_or(false),
-                        None => false,
-                    };
-                    if ringing {
-                        this.window.present();
-                        crate::calls::open(&this, path).await;
-                    }
+                    // Only what rings shows by itself (ring() looks): our
+                    // own calls are opened where they start, and a group
+                    // call's connections join its view.
+                    this.ring(path).await;
                 } else if is_added && has("net.dunevent.Piopio.Conversation") {
                     this.add_conversation(path).await;
                 } else if is_added && has("net.dunevent.Piopio.Account") {
@@ -806,6 +1128,7 @@ impl Window {
                     this.remove_conversation(path.as_str());
                 } else if !is_added && has("net.dunevent.Piopio.Account") {
                     this.accounts.borrow_mut().retain(|a| a.path != path);
+                    this.show_filters();
                     this.update_sidebar();
                     this.update_banner().await;
                 }
@@ -1046,7 +1369,7 @@ impl Window {
         store_sort_keys(&row, last, pinned);
         store_sort_name(&row, &title);
         self.list.invalidate_sort();
-        self.update_sidebar();
+        self.refilter();
 
         // Follow new messages, unread count, title, picture and flags.
         let events = {
@@ -1166,6 +1489,8 @@ impl Window {
                 } else {
                     set_unread(&entry.badge, &entry.row, n);
                 }
+                drop(entries);
+                self.refilter();
             }
             RowEvent::Title(t) => {
                 entry.name.set_label(&t);
@@ -1180,6 +1505,7 @@ impl Window {
                 store_sort_keys(&entry.row, entry.last_activity, p);
                 drop(entries);
                 self.list.invalidate_sort();
+                self.refilter();
             }
             RowEvent::Activity(t) => {
                 entry.last_activity = t;
@@ -1213,12 +1539,138 @@ impl Window {
             "welcome"
         } else if self.entries.borrow().is_empty() {
             "empty"
+        } else if !self.entries.borrow().iter().any(|(k, e)| self.listed(k, e)) {
+            "nothing"
         } else {
             "list"
         };
         if self.sidebar_stack.visible_child_name().as_deref() != Some("unreachable") {
             self.sidebar_stack.set_visible_child_name(name);
         }
+    }
+
+    /// The menu in the list's title: which chats, and with more than one
+    /// account, whose.
+    fn install_filters(self: &Rc<Self>) {
+        let kind = gtk::gio::SimpleAction::new_stateful(
+            "kind",
+            Some(glib::VariantTy::STRING),
+            &Kind::default().id().to_variant(),
+        );
+        let weak = Rc::downgrade(self);
+        kind.connect_activate(move |action, id| {
+            let id = id.and_then(|i| i.get::<String>()).unwrap_or_default();
+            let kind = Kind::ALL.into_iter().find(|k| k.id() == id);
+            if let (Some(this), Some(kind)) = (weak.upgrade(), kind) {
+                action.set_state(&id.to_variant());
+                this.kind.set(kind);
+                this.show_filters();
+            }
+        });
+        self.window.add_action(&kind);
+        let account = gtk::gio::SimpleAction::new_stateful(
+            "account",
+            Some(glib::VariantTy::STRING),
+            &"".to_variant(),
+        );
+        let weak = Rc::downgrade(self);
+        account.connect_activate(move |action, path| {
+            let path = path.and_then(|p| p.get::<String>()).unwrap_or_default();
+            if let Some(this) = weak.upgrade() {
+                action.set_state(&path.to_variant());
+                this.only_account.replace(path);
+                this.show_filters();
+            }
+        });
+        self.window.add_action(&account);
+        let weak = Rc::downgrade(self);
+        self.list.set_filter_func(move |row| {
+            let Some(this) = weak.upgrade() else {
+                return true;
+            };
+            let Ok(entries) = this.entries.try_borrow() else {
+                return true;
+            };
+            let key = row.widget_name();
+            entries
+                .get(key.as_str())
+                .is_none_or(|e| this.listed(key.as_str(), e))
+        });
+        self.show_filters();
+    }
+
+    /// Updates the menu and the title, then the list.
+    fn show_filters(&self) {
+        let accounts = self.accounts.borrow();
+        let chosen = self.only_account.borrow().clone();
+        let account = accounts.iter().find(|a| a.path.as_str() == chosen);
+        if account.is_none() && !chosen.is_empty() {
+            // Gone, or only one left: all of them again.
+            self.only_account.take();
+            if let Some(action) = self.window.lookup_action("account") {
+                action.change_state(&"".to_variant());
+            }
+        }
+        let menu = gtk::gio::Menu::new();
+        let kinds = gtk::gio::Menu::new();
+        for kind in Kind::ALL {
+            let item = gtk::gio::MenuItem::new(Some(&kind.name()), None);
+            item.set_action_and_target_value(Some("win.kind"), Some(&kind.id().to_variant()));
+            kinds.append_item(&item);
+        }
+        menu.append_section(None, &kinds);
+        if accounts.len() > 1 {
+            let section = gtk::gio::Menu::new();
+            let item = |name: &str, path: &str| {
+                let item = gtk::gio::MenuItem::new(Some(&name.replace('_', "__")), None);
+                item.set_action_and_target_value(Some("win.account"), Some(&path.to_variant()));
+                section.append_item(&item);
+            };
+            item(&gettext("All Accounts"), "");
+            for a in accounts.iter() {
+                item(&a.jid, a.path.as_str());
+            }
+            menu.append_section(Some(&gettext("Accounts")), &section);
+        }
+        self.filter_menu.set_menu_model(Some(&menu));
+        let kind = self.kind.get();
+        self.filter_label.set_label(&match account {
+            None => kind.name(),
+            Some(a) if kind == Kind::All => a.jid.clone(),
+            // Translators: which chats the list shows, from which account.
+            Some(a) => fill(
+                &gettext("{chats} · {account}"),
+                &[("chats", &kind.name()), ("account", &a.jid)],
+            ),
+        });
+        drop(accounts);
+        self.refilter();
+    }
+
+    /// Whether the list shows a conversation: among the chats chosen, or
+    /// open and on screen (it stays while it's read).
+    fn listed(&self, key: &str, entry: &Entry) -> bool {
+        let only = self.only_account.borrow();
+        (only.is_empty() || entry.account == *only)
+            && (self.kind.get().has(entry) || self.on_screen(key))
+    }
+
+    /// Looks again which chats the list shows.
+    fn refilter(&self) {
+        let (icon, title) = match self.kind.get() {
+            Kind::Unread => ("object-select-symbolic", gettext("No Unread Chats")),
+            Kind::Pinned => ("view-pin-symbolic", gettext("No Pinned Chats")),
+            Kind::All => ("chat-message-new-symbolic", gettext("No Chats")),
+        };
+        self.nothing.set_icon_name(Some(icon));
+        self.nothing.set_title(&title);
+        self.nothing.set_description(
+            (self.kind.get() == Kind::All)
+                .then(|| gettext("Start one with the + button."))
+                .as_deref(),
+        );
+        self.list.invalidate_filter();
+        self.update_sidebar();
     }
 
     /// Shows a conversation (from the list, a notification or a new chat).
@@ -1261,7 +1713,9 @@ impl Window {
             self.list.select_row(Some(&entry.row));
         }
         *self.open.borrow_mut() = Some((path.to_owned(), page));
+        self.show_call_bars();
         self.report_viewing();
+        self.refilter();
     }
 }
 

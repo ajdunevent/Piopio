@@ -43,16 +43,43 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <caption>A conversation on the desktop, in light and dark styles</caption>
+      <caption>Your chats beside a conversation on the desktop</caption>
       <image>https://dev.dunevent.net/aj/Piopio/raw/branch/main/data/screenshots/desktop.png</image>
     </screenshot>
     <screenshot>
-      <caption>Chats and a conversation on a phone, in light and dark styles</caption>
-      <image>https://dev.dunevent.net/aj/Piopio/raw/branch/main/data/screenshots/mobile.png</image>
+      <caption>Your chats on a phone</caption>
+      <image>https://dev.dunevent.net/aj/Piopio/raw/branch/main/data/screenshots/chats.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A conversation on a phone</caption>
+      <image>https://dev.dunevent.net/aj/Piopio/raw/branch/main/data/screenshots/conversation.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A group call on a phone</caption>
+      <image>https://dev.dunevent.net/aj/Piopio/raw/branch/main/data/screenshots/call.png</image>
     </screenshot>
   </screenshots>
 
   <releases>
+    <release version="0.3.0" date="2026-12-27">
+      <description>
+        <p>Group calls and screen sharing are new, and still early: please report what doesn’t work.</p>
+        <ul>
+          <li>Group calls in group chats, with the apps that also support them, such as Dino and Movim</li>
+          <li>Share your screen, or one window, in a call, in place of your camera</li>
+          <li>A new call view: a tile for each person, and tap someone to enlarge their video</li>
+          <li>Choose the microphone and camera during a call</li>
+          <li>See who’s talking, and who has muted their microphone</li>
+          <li>Incoming calls ring in a bar in the window, and can be answered with voice only or with video</li>
+          <li>Turn your camera on and off during a call, or add video to a voice call</li>
+          <li>On phones, calls start with the front camera, and the picture turns with the phone</li>
+          <li>The computer or phone stays awake during a call</li>
+          <li>Voice messages can be sent again</li>
+          <li>Show only unread or pinned chats, or one account’s, from the menu over the chat list</li>
+          <li>A new app icon: a conversation of two message bubbles</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-12-26">
       <description>
         <ul>

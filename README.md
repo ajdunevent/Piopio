@@ -1,10 +1,16 @@
+<p align="center">
+  <img src="data/icons/hicolor/scalable/apps/net.dunevent.Piopio.svg" width="128" alt="Piopio icon">
+</p>
+
 # Piopio
 
 **Private chat for GNOME, on the open XMPP network**
 
-![Piopio on a phone, in light and dark styles](data/screenshots/mobile.png)
-
-![Piopio on the desktop, in light and dark styles](data/screenshots/desktop.png)
+<p align="center">
+  <img src="data/screenshots/chats.png" width="250" alt="Your chats on a phone">
+  <img src="data/screenshots/conversation.png" width="250" alt="A conversation on a phone, with a photo, replies, a reaction, and a shared location">
+  <img src="data/screenshots/call.png" width="250" alt="A group call on a phone, showing who's talking and who's muted">
+</p>
 
 - An adaptive layout: your chats beside the conversation on a wide screen,
   and one at a time on a phone.
@@ -12,6 +18,10 @@
   phone and its notification on your computer goes away.
 - Do Not Disturb respected, including Phosh's Quiet and Silent modes, with
   an override for the conversations that matter.
+
+<p align="center">
+  <img src="data/screenshots/desktop.png" width="800" alt="Your chats beside a conversation on the desktop">
+</p>
 
 ## Private and secure
 
@@ -36,8 +46,7 @@
 - Big emoji when a message is only emoji, `/me` actions, and your name
   highlighted when someone mentions you.
 - Share files, photos, videos, and your location, or take a photo or
-  record a voice or video message right from the chat. Pictures and animations show in the
-  conversation.
+  record a voice or video message right from the chat.
 - Group chats, including private encrypted ones, with admin functions.
 - Spell checking as you type.
 - Your history follows you: messages you missed while offline, and those
@@ -47,6 +56,10 @@
 
 - Voice and video calls with anyone whose XMPP app makes calls, such as
   Conversations, Dino, and Monal. Every one of your devices rings.
+- Group calls in group chats, with the apps that also support them, such
+  as Dino and Movim.
+- Share your screen, or one window, in place of your camera.
+- See who's talking and who's muted, and tap someone to enlarge their video.
 
 ## Always there
 
@@ -70,8 +83,6 @@ Bugs and ideas are welcome in the
 [issue tracker](https://dev.dunevent.net/aj/Piopio/issues).
 If you would like to support the work,
 [donations](https://dunevent.net/donate) are appreciated.
-Building from source, translating, and the technical details are in
-[DEVELOPMENT.md](data/DEVELOPMENT.md).
 
 ## Name
 

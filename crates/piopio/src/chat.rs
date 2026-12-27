@@ -86,6 +86,9 @@ enum Mode {
 
 pub struct ChatPage {
     pub page: adw::NavigationPage,
+    /// A call that rings, or goes on: here on a phone, where the
+    /// sidebar's don't show.
+    pub call_bars: crate::callbar::CallBars,
     proxy: ConversationProxy<'static>,
     window: std::rc::Weak<Window>,
     own_jid: String,
@@ -336,9 +339,7 @@ impl ChatPage {
             .maximum_size(800)
             .child(&composer)
             .build();
-        let composer = gtk::Box::builder()
-            .css_classes(["composer-bar"])
-            .build();
+        let composer = gtk::Box::builder().css_classes(["composer-bar"]).build();
         clamp.set_hexpand(true);
         composer.append(&clamp);
 
@@ -400,7 +401,10 @@ impl ChatPage {
         content.add_named(&nothing, Some("nothing"));
         content.set_visible_child_name("history");
 
+        let call_bars = crate::callbar::CallBars::new();
+        call_bars.widget.set_visible(false);
         view.add_top_bar(&header);
+        view.add_top_bar(&call_bars.widget);
         view.add_top_bar(&search_bar);
         view.add_top_bar(&blocked_banner);
         // The box to write in goes under the history rather than in a
@@ -425,6 +429,7 @@ impl ChatPage {
             .unwrap_or_default();
         let this = Rc::new(Self {
             page,
+            call_bars,
             proxy: proxy.clone(),
             window: Rc::downgrade(window),
             own_jid,
@@ -718,6 +723,13 @@ impl ChatPage {
                 this.follow_typing();
                 this.follow_blocked();
                 this.follow_peer_features();
+            } else if let Some(b) = this.call_button.borrow().as_ref() {
+                // A group call, which the room's server hosts.
+                let menu = gtk::gio::Menu::new();
+                menu.append(Some(&gettext("_Voice Call")), Some("call.voice"));
+                menu.append(Some(&gettext("V_ideo Call")), Some("call.video"));
+                b.set_menu_model(Some(&menu));
+                b.set_visible(true);
             }
             this.load_pictures().await;
             this.load_older().await;
@@ -979,7 +991,8 @@ impl ChatPage {
         });
     }
 
-    /// Calls the peer: through the account that owns this conversation.
+    /// Calls the peer, or starts a group call in a room: through the
+    /// account that owns this conversation.
     async fn start_call(self: &Rc<Self>, video: bool) {
         let Some(window) = self.window.upgrade() else {
             return;
@@ -1000,13 +1013,18 @@ impl ChatPage {
         };
         let proxy = info.proxy.clone();
         let peer = self.proxy.clone();
+        let room = self.is_room.get();
         let started = run(async move {
             let jid = peer.peer().await?;
-            proxy.start_call(&jid, video).await
+            if room {
+                proxy.start_group_call(&jid, video).await
+            } else {
+                proxy.start_call(&jid, video).await
+            }
         })
         .await;
         match started {
-            Ok(path) => crate::calls::open(&window, path).await,
+            Ok(path) => window.calling(path),
             Err(e) => window.toast(&fill(
                 &gettext("Couldn’t call: {error}"),
                 &[("error", &client::explain(&e))],
@@ -1391,8 +1409,13 @@ impl ChatPage {
         } else {
             self.lock.set_icon_name(UNENCRYPTED_ICON);
             self.lock.set_tooltip_text(Some(&gettext("Not Encrypted")));
-            self.lock
-                .set_css_classes(&["flat", "circular", "composer-button", "encryption", "off"]);
+            self.lock.set_css_classes(&[
+                "flat",
+                "circular",
+                "composer-button",
+                "encryption",
+                "off",
+            ]);
         }
         while let Some(child) = self.lock_menu.first_child() {
             self.lock_menu.remove(&child);
@@ -1400,7 +1423,9 @@ impl ChatPage {
         if !encrypted && wanted {
             // Wanted but not possible: say why instead of offering a choice.
             let why = if self.is_room.get() {
-                gettext("Only private group chats can be encrypted. Everyone in this one can read messages without a key.")
+                gettext(
+                    "Only private group chats can be encrypted. Everyone in this one can read messages without a key.",
+                )
             } else {
                 gettext("Their apps don’t support OMEMO, so messages can’t be encrypted.")
             };
@@ -3235,6 +3260,7 @@ impl ChatPage {
     /// On a phone the box grows less before it scrolls.
     pub fn set_narrow(&self, narrow: bool) {
         self.entry.set_narrow(narrow);
+        self.call_bars.widget.set_visible(narrow);
     }
 
     /// Puts the conversation's draft back in the box, unless something is
@@ -3838,6 +3864,13 @@ impl Composer {
             glib::idle_add_local_once(move || this.fit());
         });
         composer.fit();
+        // Once it shows, with a width to break lines at: a long draft put
+        // back before then gets its scrollbar.
+        let this = composer.clone();
+        composer.view.connect_map(move |_| {
+            let this = this.clone();
+            glib::idle_add_local_once(move || this.fit());
+        });
         composer
     }
 
@@ -3858,6 +3891,11 @@ impl Composer {
         let line = if line > 0 { line } else { 20 };
         let most = line * self.max_lines.get() + self.view.top_margin() + self.view.bottom_margin();
         self.scroller.set_max_content_height(most);
+        // Not on the screen yet: there's no telling where lines break. (It's
+        // measured again once it shows.)
+        if self.view.width() == 0 {
+            return;
+        }
         let (_, natural, _, _) = self
             .view
             .measure(gtk::Orientation::Vertical, self.view.width());

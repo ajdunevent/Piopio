@@ -88,7 +88,45 @@ button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-s
 
 /* Calls. */
 .large-button { min-width: 56px; min-height: 56px; }
-.call-video { border-radius: 12px; background: black; }
+/* The call view: dark, with a tile for each person, as in a video app. */
+.call-view, .call-view headerbar, .call-view toolbarview { background-color: #1d1d20; color: white; }
+.call-tile { background-color: #36363a; border-radius: 12px; }
+.call-tile.focused { outline: 2px solid alpha(white, 0.5); outline-offset: -2px; }
+.call-tile.speaking { outline: 3px solid #33d17a; outline-offset: -3px; }
+.call-name {
+  background-color: alpha(black, 0.6); color: white;
+  border-radius: 6px; padding: 2px 8px; margin: 8px; font-size: smaller;
+}
+.call-own { background-color: black; border-radius: 10px; margin: 10px; box-shadow: 0 1px 6px alpha(black, 0.6); }
+.call-own.in-strip { margin: 0; border-radius: 12px; box-shadow: none; }
+.call-button, .call-both { min-width: 60px; min-height: 56px; border-radius: 14px; }
+.call-button { padding: 0; -gtk-icon-size: 24px; }
+.call-view button.call-button, .call-view button.call-button.toggle { background-color: #3f3f42; color: white; }
+.call-view button.call-button:checked { background-color: white; color: #1d1d20; }
+.call-view .call-both button { border-radius: 0; }
+.call-view menubutton.call-arrow > button {
+  background-color: #4a4a4e; color: white; min-width: 35px; min-height: 56px; padding: 0;
+  border-left: 1px solid #1d1d20;
+}
+.call-view menubutton.call-arrow > button:checked { background-color: #66666b; }
+/* The newer look of these is too faint on something dark, or green. */
+.call-view button.destructive-action { background-color: #e01b24; color: white; }
+.call-view button.call-button.lit { background-color: white; color: #1d1d20; }
+.call-view popover > contents, .call-view popover > arrow { background-color: #36363a; color: white; }
+.call-view popover modelbutton { min-height: 40px; padding-right: 12px; }
+.call-sharing {
+  background-color: #26a269; color: white; border-radius: 10px;
+  margin: 0 6px 6px 6px; padding: 5px 6px 5px 14px;
+}
+.call-sharing button { background-color: alpha(white, 0.2); color: white; }
+/* Call bars: a call that rings, under the header; a call going on, green. */
+.call-bar { background-color: #26a269; color: white; padding: 4px 6px; }
+.call-bar.ringing { background-color: @headerbar_bg_color; color: @headerbar_fg_color; padding: 8px 12px; }
+.call-bar button.destructive-action { background-color: #e01b24; color: white; }
+button.call-choice { min-width: 44px; min-height: 44px; }
+button.call-answer, menubutton.call-answer > button { background-color: #26a269; color: white; }
+menubutton.call-choice > button { min-width: 44px; min-height: 44px; padding: 0; border-radius: 9999px; }
+.call-how > contents { padding: 8px; }
 
 /* Fingerprints: the fingerprint itself in monospace, not the row's buttons. */
 label.fingerprint, .fingerprint .title { font-family: monospace; }
@@ -137,6 +175,8 @@ button.hidden-picture:hover {
 .shutter.recording { color: #e01b24; }
 .capture-clock { padding: 4px 12px; border-radius: 999px; font-weight: bold; }
 .camera-view { background-color: black; }
+/* Beside the shutter, its middle level with the shutter's. */
+.camera-switch { min-width: 48px; min-height: 48px; }
 
 /* Hide or show a picture, in its bubble's bottom row: as small as the
    time beside it. */

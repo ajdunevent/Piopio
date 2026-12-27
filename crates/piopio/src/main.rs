@@ -6,6 +6,7 @@
 mod animation;
 mod attach;
 mod background;
+mod callbar;
 mod calls;
 mod capture;
 mod chat;
@@ -19,6 +20,7 @@ mod location;
 mod members;
 mod prefs;
 mod service_link;
+mod share;
 mod styling;
 mod timefmt;
 mod window;
@@ -162,7 +164,29 @@ fn main() -> glib::ExitCode {
                     .and_then(|p| zbus::zvariant::OwnedObjectPath::try_from(p).ok())
                 {
                     let w = w.clone();
-                    glib::spawn_future_local(async move { calls::open(&w, path).await });
+                    glib::spawn_future_local(async move { w.ring(path).await });
+                }
+            }),
+            Some(glib::VariantTy::STRING),
+        );
+    }
+    // A call notification's buttons.
+    for (name, how) in [("answer-call", 0), ("answer-voice", 1), ("decline-call", 2)] {
+        let ensure = ensure.clone();
+        action(
+            name,
+            Rc::new(move |app, p| {
+                let Some(path) = p
+                    .and_then(|p| p.get::<String>())
+                    .and_then(|p| zbus::zvariant::OwnedObjectPath::try_from(p).ok())
+                else {
+                    return;
+                };
+                let w = ensure(app);
+                match how {
+                    0 => w.answer(Some(path), true),
+                    1 => w.answer(Some(path), false),
+                    _ => w.decline(Some(path)),
                 }
             }),
             Some(glib::VariantTy::STRING),

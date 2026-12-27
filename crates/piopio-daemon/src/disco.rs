@@ -40,6 +40,8 @@ pub const FEATURES: &[&str] = &[
     "urn:xmpp:jingle:apps:dtls:0",
     "urn:xmpp:jingle:apps:grouping:0",
     "urn:xmpp:jingle-message:0",
+    "urn:xmpp:jingle:muji:0",
+    "urn:xmpp:call-invites:0",
     "urn:xmpp:jingle:apps:file-transfer:5",
     "urn:xmpp:jingle:transports:ibb:1",
     "http://jabber.org/protocol/ibb",

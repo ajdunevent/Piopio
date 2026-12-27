@@ -81,6 +81,7 @@ pub struct Shared {
     pub rooms: crate::rooms::Rooms,
     pub uploads: crate::files::Uploads,
     pub calls: crate::jingle::Calls,
+    pub groups: crate::groupcall::Groups,
     pub transfers: crate::jingle_ft::Transfers,
     pub blocked: crate::blocking::Blocklist,
     pub features: crate::features::Features,
@@ -182,6 +183,7 @@ pub fn new_shared(
         rooms: crate::rooms::Rooms::default(),
         uploads: crate::files::Uploads::default(),
         calls: crate::jingle::Calls::default(),
+        groups: crate::groupcall::Groups::default(),
         transfers: crate::jingle_ft::Transfers::default(),
         blocked: crate::blocking::Blocklist::default(),
         features: crate::features::Features::default(),
@@ -352,6 +354,7 @@ async fn run(
                     let s = shared.clone();
                     tokio::spawn(async move {
                         crate::jingle::offline(&s).await;
+                        crate::groupcall::offline(&s).await;
                         s.features.offline().await;
                     });
                     connected = false;
@@ -501,7 +504,9 @@ async fn handle_stanza(shared: &Session, stanza: Stanza) {
         }
         Stanza::Message(message) => messages::incoming(shared, message).await,
         Stanza::Presence(presence) => {
-            if !crate::rooms::presence(shared, &presence).await {
+            if !crate::groupcall::presence(shared, &presence).await
+                && !crate::rooms::presence(shared, &presence).await
+            {
                 crate::avatars::presence(shared, &presence);
                 crate::features::presence(shared, &presence);
                 roster::presence(shared, presence).await

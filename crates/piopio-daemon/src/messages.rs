@@ -627,6 +627,10 @@ async fn handle(
     if source == Source::Live && crate::jingle::message(session, &message, outgoing).await {
         return;
     }
+    // Group calls: invites to them, only as they happen.
+    if source == Source::Live && crate::groupcall::message(session, &message, outgoing).await {
+        return;
+    }
 
     // OMEMO 2: open the envelope first, so what it carries (body, replies,
     // corrections) is handled like the same elements in the clear.
@@ -912,6 +916,13 @@ async fn handle_room(
     let Some(our_nick) = session.rooms.nick(room.as_str()).await else {
         return; // not one of our rooms
     };
+    // Group calls in the room: invites to them, only as they happen.
+    if source == Source::Live
+        && delay.is_none()
+        && crate::groupcall::message(session, &message, false).await
+    {
+        return;
+    }
     let subject = message.subjects.values().next().cloned();
     if message.bodies.is_empty()
         && let Some(subject) = subject
