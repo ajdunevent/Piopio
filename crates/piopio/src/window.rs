@@ -306,13 +306,26 @@ impl Window {
             .css_classes(["flat"])
             .build();
         header.set_title_widget(Some(&filter_menu));
-        header.pack_start(
-            &gtk::MenuButton::builder()
-                .icon_name("list-add-symbolic")
-                .tooltip_text(gettext("New"))
-                .menu_model(&new)
-                .build(),
-        );
+        // Beside a chat, in the header; with the list alone (on a phone),
+        // floating over it, within a thumb's reach. As in Spoon.
+        let add_above = gtk::MenuButton::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text(gettext("New"))
+            .menu_model(&new)
+            .build();
+        header.pack_start(&add_above);
+        let add_float = gtk::MenuButton::builder()
+            .icon_name("list-add-symbolic")
+            .direction(gtk::ArrowType::Up)
+            .tooltip_text(gettext("New"))
+            .menu_model(&new)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::End)
+            .margin_end(18)
+            .margin_bottom(18)
+            .visible(false)
+            .css_classes(["circular", "suggested-action", "add-float"])
+            .build();
         header.pack_end(
             &gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
@@ -331,7 +344,9 @@ impl Window {
         sidebar.add_top_bar(&header);
         sidebar.add_top_bar(&call_bars.widget);
         sidebar.add_top_bar(&banner);
-        sidebar.set_content(Some(&sidebar_stack));
+        let under = gtk::Overlay::builder().child(&sidebar_stack).build();
+        under.add_overlay(&add_float);
+        sidebar.set_content(Some(&under));
 
         let placeholder = adw::ToolbarView::builder()
             .top_bar_style(adw::ToolbarStyle::Raised)
@@ -352,6 +367,28 @@ impl Window {
             .max_sidebar_width(420.0)
             .sidebar_width_fraction(0.32)
             .build();
+
+        let place_add = {
+            let (stack, split) = (sidebar_stack.clone(), split.downgrade());
+            move || {
+                let alone = split.upgrade().is_some_and(|s| s.is_collapsed());
+                // Where there are chats, or could be.
+                let page = stack.visible_child_name();
+                let float = alone && matches!(page.as_deref(), Some("list" | "empty" | "nothing"));
+                add_float.set_visible(float);
+                add_above.set_visible(!alone);
+                // Room under the last chat, so the button never covers it.
+                match float {
+                    true => under.add_css_class("with-float"),
+                    false => under.remove_css_class("with-float"),
+                }
+            }
+        };
+        let place_add = Rc::new(place_add);
+        place_add();
+        let place = place_add.clone();
+        split.connect_collapsed_notify(move |_| place());
+        sidebar_stack.connect_visible_child_name_notify(move |_| place_add());
 
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));

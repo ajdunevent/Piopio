@@ -38,6 +38,8 @@ avatar { border-radius: 22%; }
 .message-sender { font-weight: bold; font-size: smaller; margin: 0 8px 1px 8px; }
 .chat-title .title { font-weight: bold; }
 .chat-title .subtitle { font-size: smaller; opacity: 0.55; }
+/* The header bar gives a title and subtitle this room; the dots line up. */
+.chat-title .title, .chat-title .subtitle, .chat-title .typing { padding: 0 12px; }
 .bubble { border-radius: 14px; padding: 6px 10px; margin: 0 2px; }
 .bubble.incoming { background-color: alpha(currentColor, 0.08); border-bottom-left-radius: 3px; }
 /* Ours: a tint of the accent colour with ordinary text, so marks on
@@ -73,15 +75,15 @@ button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-s
   background-color: @headerbar_bg_color;
   box-shadow: 0 -1px @headerbar_shade_color;
 }
-/* The box to write in: one rounded box holding Share, the text, the lock
-   and a round Send. */
+/* The box to write in: one rounded box holding files that go with the
+   text, then Share, the text, the lock and a round Send. */
 .composer {
   background-color: alpha(currentColor, 0.06);
   border-radius: 22px;
   padding: 4px;
 }
 .composer-box textview, .composer-box textview > text { background: none; }
-.composer-button, .composer > button.send { min-width: 36px; min-height: 36px; padding: 0; }
+.composer-button, .composer button.send { min-width: 36px; min-height: 36px; padding: 0; }
 /* The lock: quiet when encrypted. Unencrypted, its "!" takes the theme's warning color. */
 .composer .encryption.on { color: alpha(currentColor, 0.45); }
 .encryption-menu button label { font-weight: normal; }
@@ -131,12 +133,9 @@ menubutton.call-choice > button { min-width: 44px; min-height: 44px; padding: 0;
 /* Fingerprints: the fingerprint itself in monospace, not the row's buttons. */
 label.fingerprint, .fingerprint .title { font-family: monospace; }
 
-/* The message menu's options look like menu items, not buttons. */
-popover.message-menu button.menu-item {
-  font-weight: normal;
-  min-height: 32px;
-  padding: 0 12px;
-}
+/* What can be done with a message: an icon each, and a word under it. */
+.message-actions button { min-width: 52px; min-height: 44px; padding: 4px 2px; }
+.message-actions label { font-size: 11px; font-weight: normal; }
 
 /* A hidden picture's stand-in, the size of a picture. */
 button.hidden-picture {
@@ -193,3 +192,19 @@ button.hidden-picture:hover {
   min-width: 40px; min-height: 40px; border-radius: 999px;
   background: alpha(@accent_bg_color, 0.15); color: @accent_color;
 }
+
+/* What's new, floating over the list on a phone: larger than a header
+   button, lifted off the list by a shadow, with room under the last chat
+   so that it never covers one. As in Spoon. */
+menubutton.add-float > button { min-width: 56px; min-height: 56px; box-shadow: 0 1px 3px alpha(black, 0.3), 0 4px 14px alpha(black, 0.25); }
+menubutton.add-float image { -gtk-icon-size: 22px; }
+.with-float .conversation-list { padding-bottom: 88px; }
+
+/* Pictures on their own: on dark whatever the style, as in GNOME's viewer. */
+dialog.viewer toolbarview, dialog.viewer toolbarview headerbar { background-color: #1d1d20; color: white; }
+
+/* Files going with the next message, above the box. */
+.tray-frame { border-radius: 18px; }
+button.tray-picture { padding: 0; border-radius: 18px; }
+.tray-file { min-height: 56px; }
+button.tray-remove { min-width: 24px; min-height: 24px; padding: 0; }

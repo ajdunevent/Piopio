@@ -1,6 +1,13 @@
-//! Sharing files in a conversation: what's about to be sent, the dialog
-//! that asks first (showing a picture, playing a recording), and sending.
+//! Sharing files in a conversation: what's about to be sent, shown in the
+//! box to write in, over the text (the tray), and sending.
+//!
+//! Files wait in the tray with the draft: those made for sending, and
+//! chosen ones up to [`KEEP_UP_TO`], are copied to a folder of the
+//! conversation's own, so they're still there after Piopio closes. Each is
+//! sent as a message of its own, and the text after them, as every XMPP
+//! app understands that.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -10,20 +17,27 @@ use adw::{gdk, glib, gtk};
 use piopio_dbus::{ConversationProxy, DaemonProxy};
 use zbus::zvariant::Value;
 
-use crate::client::{self, run};
+use crate::client::run;
 
 /// Runs slow file work (reading, decoding) on a worker thread, not the
 /// window's or the D-Bus one.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     gtk::gio::spawn_blocking(f).await.ok()
 }
-use crate::i18n::{fill, gettext, ngettext};
+use crate::i18n::gettext;
 use crate::window::Window;
 
 /// Pictures over this size offer to be shrunk before sending.
 const COMPRESS_OVER: u64 = 1_000_000;
-/// The longest side of the picture shown in the dialog.
-const PREVIEW_SIDE: u32 = 720;
+/// The longest side of a picture's preview in the tray.
+const PREVIEW_SIDE: u32 = 360;
+/// Chosen files up to this size are copied to wait with the draft.
+const KEEP_UP_TO: u64 = 50_000_000;
+/// How high a picture is in the tray, alone and beside others.
+const HIGH: i32 = 128;
+const LOW: i32 = 96;
+/// How wide anything else is.
+const WIDE: i32 = 220;
 
 /// A file about to be sent.
 #[derive(Clone, Debug)]
@@ -82,7 +96,7 @@ impl Outgoing {
         std::fs::metadata(&self.path).map_or(0, |m| m.len())
     }
 
-    fn discard(&self) {
+    pub fn discard(&self) {
         if self.temporary {
             let _ = std::fs::remove_file(&self.path);
         }
@@ -123,126 +137,6 @@ pub fn new_temporary(what: &'static str, ext: &str) -> Outgoing {
     }
 }
 
-/// Asks before sending, showing what's sent: a picture, a player for a
-/// recording, or the names. A large photo can be shrunk first; that
-/// choice is remembered.
-pub fn offer(window: &Rc<Window>, proxy: ConversationProxy<'static>, files: Vec<Outgoing>) {
-    if files.is_empty() {
-        return;
-    }
-    let weak = Rc::downgrade(window);
-    glib::spawn_future_local(async move {
-        let bus = proxy.inner().connection().clone();
-        let compress = run(async move { DaemonProxy::new(&bus).await?.compress_images().await })
-            .await
-            .unwrap_or(true);
-        let sizes: Vec<(Kind, u64)> = {
-            let files = files.clone();
-            blocking(move || files.iter().map(|f| (f.sniffed_kind(), f.size())).collect())
-                .await
-                .unwrap_or_default()
-        };
-        let Some(window) = weak.upgrade() else {
-            files.iter().for_each(Outgoing::discard);
-            return;
-        };
-        ask(&window, proxy, files, &sizes, compress);
-    });
-}
-
-fn ask(
-    window: &Rc<Window>,
-    proxy: ConversationProxy<'static>,
-    files: Vec<Outgoing>,
-    sizes: &[(Kind, u64)],
-    compress: bool,
-) {
-    let (heading, body) = match files.as_slice() {
-        [one] => match one.what {
-            Some(what) => (send_heading(what), None),
-            None => (
-                fill(&gettext("Send “{name}”?"), &[("name", &one.name)]),
-                None,
-            ),
-        },
-        many => (
-            fill(
-                &ngettext(
-                    "Send {count} File?",
-                    "Send {count} Files?",
-                    many.len() as u32,
-                ),
-                &[("count", &many.len().to_string())],
-            ),
-            Some(
-                many.iter()
-                    .map(|f| f.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-        ),
-    };
-    let ask = adw::AlertDialog::new(Some(&heading), body.as_deref());
-    let extra = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    let mut shown = false;
-    if let ([one], [(kind, _)]) = (files.as_slice(), sizes) {
-        shown = *kind != Kind::Other;
-        match kind {
-            Kind::Moving => extra.append(&crate::animation::looping(&one.path)),
-            Kind::Photo | Kind::Picture => extra.append(&picture_preview(&one.path)),
-            Kind::Video => {
-                let video = gtk::Video::for_filename(Some(&one.path));
-                video.set_autoplay(false);
-                video.set_size_request(-1, 220);
-                extra.append(&video);
-            }
-            Kind::Audio => {
-                let media = gtk::MediaFile::for_filename(&one.path);
-                let controls = gtk::MediaControls::new(Some(&media));
-                extra.append(&controls);
-            }
-            Kind::Other => {}
-        }
-    }
-    let shrinkable = sizes
-        .iter()
-        .any(|&(kind, size)| kind == Kind::Photo && size > COMPRESS_OVER);
-    let check = gtk::CheckButton::builder()
-        .label(gettext("_Compress before sending"))
-        .use_underline(true)
-        .active(compress)
-        .halign(gtk::Align::Center)
-        .visible(shrinkable)
-        .build();
-    extra.append(&check);
-    if shown || shrinkable {
-        ask.set_extra_child(Some(&extra));
-    }
-    ask.add_responses(&[("cancel", &gettext("_Cancel")), ("send", &gettext("_Send"))]);
-    ask.set_response_appearance("send", adw::ResponseAppearance::Suggested);
-    ask.set_default_response(Some("send"));
-    ask.set_close_response("cancel");
-    let weak = Rc::downgrade(window);
-    ask.connect_response(None, move |ask, response| {
-        // Stops a recording that's playing.
-        if let Some(extra) = ask.extra_child() {
-            stop_media(&extra);
-        }
-        if response != "send" {
-            files.iter().for_each(Outgoing::discard);
-            return;
-        }
-        let compress = shrinkable && check.is_active();
-        if shrinkable {
-            remember(&proxy, check.is_active());
-        }
-        for file in &files {
-            send(proxy.clone(), weak.clone(), file.clone(), compress);
-        }
-    });
-    ask.present(Some(&window.window));
-}
-
 fn stop_media(widget: &gtk::Widget) {
     if let Some(video) = widget.downcast_ref::<gtk::Video>()
         && let Some(stream) = video.media_stream()
@@ -259,14 +153,6 @@ fn stop_media(widget: &gtk::Widget) {
         stop_media(&c);
         child = c.next_sibling();
     }
-}
-
-fn remember(proxy: &ConversationProxy<'static>, on: bool) {
-    let bus = proxy.inner().connection().clone();
-    glib::spawn_future_local(async move {
-        let _ =
-            run(async move { DaemonProxy::new(&bus).await?.set_compress_images(on).await }).await;
-    });
 }
 
 /// The picture, decoded away from the window's thread (a phone's photo
@@ -312,85 +198,559 @@ fn decode_preview(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     Some((small.width(), small.height(), small.into_raw()))
 }
 
-/// Sends a file; temporary ones are removed once the daemon has them
-/// open.
-pub fn send(proxy: ConversationProxy<'static>, weak: Weak<Window>, file: Outgoing, compress: bool) {
-    glib::spawn_future_local(async move {
-        let opened = blocking(move || {
-            let f = std::fs::File::open(&file.path);
-            file.discard();
-            (f, file.name)
-        })
-        .await;
-        let Some((f, name)) = opened else { return };
-        let sent = run(async move {
-            let f = f.map_err(|e| zbus::Error::Failure(format!("can't read the file: {e}")))?;
-            let mut options = HashMap::new();
-            if compress {
-                options.insert("compress", Value::from(true));
-            }
-            proxy
-                .send_file(zbus::zvariant::Fd::from(&f), &name, options)
-                .await
-        })
-        .await;
-        if let (Err(e), Some(w)) = (sent, weak.upgrade()) {
-            w.toast(&fill(
-                &gettext("Not sent: {error}"),
-                &[("error", &client::explain(&e))],
-            ));
+/// Sends a file as a message of its own.
+pub async fn send(
+    proxy: &ConversationProxy<'static>,
+    file: &Outgoing,
+    compress: bool,
+) -> zbus::Result<()> {
+    let path = file.path.clone();
+    let opened = blocking(move || std::fs::File::open(path))
+        .await
+        .unwrap_or_else(|| Err(std::io::Error::other("stopped")));
+    let proxy = proxy.clone();
+    let name = file.name.clone();
+    run(async move {
+        let f = opened.map_err(|e| zbus::Error::Failure(format!("can't read the file: {e}")))?;
+        let mut options = HashMap::new();
+        if compress {
+            options.insert("compress", Value::from(true));
         }
-    });
+        proxy
+            .send_file(zbus::zvariant::Fd::from(&f), &name, options)
+            .await
+            .map(drop)
+    })
+    .await
 }
 
-/// A pasted or dropped picture, kept as PNG to offer like any file.
-pub fn offer_texture(
-    window: &Rc<Window>,
-    proxy: ConversationProxy<'static>,
-    texture: gdk::Texture,
-) {
-    offer_bytes(window, proxy, texture.save_to_png_bytes().to_vec(), "png");
-}
-
-/// A pasted picture as it came (`ext` names its format), offered like any
-/// file.
-pub fn offer_bytes(
-    window: &Rc<Window>,
-    proxy: ConversationProxy<'static>,
-    data: Vec<u8>,
-    ext: &str,
-) {
+/// Writes a pasted or dropped picture to a file of its own, to attach;
+/// `ext` names its format.
+pub async fn write_temporary(data: Vec<u8>, ext: &str) -> Result<Outgoing, String> {
     let file = new_temporary("Image", ext);
-    let weak = Rc::downgrade(window);
-    glib::spawn_future_local(async move {
-        let written = {
-            let path = file.path.clone();
-            blocking(move || std::fs::write(&path, &data))
-                .await
-                .unwrap_or_else(|| Err(std::io::Error::other("stopped")))
+    let path = file.path.clone();
+    blocking(move || std::fs::write(&path, &data))
+        .await
+        .unwrap_or_else(|| Err(std::io::Error::other("stopped")))
+        .map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+/// A file in the tray, and what it looks like there.
+struct Held {
+    file: Outgoing,
+    kind: Kind,
+    size: u64,
+    /// Copied into the conversation's folder: it stays with the draft.
+    kept: bool,
+    /// A picture's width over its height, for its tile.
+    aspect: f64,
+}
+
+/// A picture's width over its height (1 when it can't be told).
+fn aspect(path: &Path) -> f64 {
+    image::image_dimensions(path)
+        .ok()
+        .filter(|&(_, h)| h > 0)
+        .map_or(1.0, |(w, h)| f64::from(w) / f64::from(h))
+}
+
+/// Files that go with the next message, in the box to write in, over the
+/// text. As in Spoon.
+pub struct Tray {
+    /// The files, side by side: goes in the box, over the text.
+    pub widget: gtk::ScrolledWindow,
+    /// How they'll be sent: goes above the box.
+    pub note: gtk::Label,
+    row: gtk::Box,
+    /// Shrinks large photos; shown when there's one. Goes under the box.
+    pub compress: gtk::CheckButton,
+    held: RefCell<Vec<Held>>,
+    /// Where files wait with the draft; None until the conversation is
+    /// known.
+    folder: RefCell<Option<PathBuf>>,
+    /// Text is being written too (the note says where it goes).
+    with_text: Cell<bool>,
+    /// A message is being edited: the files wait out of sight.
+    hidden: Cell<bool>,
+    changed: RefCell<Option<Box<dyn Fn()>>>,
+    window: Weak<Window>,
+}
+
+impl Tray {
+    pub fn new(window: &Rc<Window>, bus: zbus::Connection) -> Rc<Self> {
+        let note = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .visible(false)
+            .css_classes(["caption", "dim-label"])
+            .margin_top(8)
+            .margin_start(20)
+            .margin_end(20)
+            .build();
+        let row = gtk::Box::builder().spacing(8).build();
+        let widget = gtk::ScrolledWindow::builder()
+            .child(&row)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .propagate_natural_height(true)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(4)
+            .margin_end(4)
+            .visible(false)
+            .build();
+        let compress = gtk::CheckButton::builder()
+            .label(gettext("_Compress photos"))
+            .use_underline(true)
+            .halign(gtk::Align::Start)
+            .margin_start(12)
+            .margin_bottom(4)
+            .visible(false)
+            .build();
+        let this = Rc::new(Self {
+            widget,
+            note,
+            row,
+            compress,
+            held: RefCell::default(),
+            folder: RefCell::default(),
+            with_text: Cell::new(false),
+            hidden: Cell::new(false),
+            changed: RefCell::default(),
+            window: Rc::downgrade(window),
+        });
+        // The choice is remembered for next time, as before.
+        let check = this.compress.clone();
+        glib::spawn_future_local({
+            let bus = bus.clone();
+            async move {
+                let b = bus.clone();
+                let on = run(async move { DaemonProxy::new(&b).await?.compress_images().await })
+                    .await
+                    .unwrap_or(true);
+                check.set_active(on);
+                check.connect_toggled(move |c| {
+                    let (bus, on) = (bus.clone(), c.is_active());
+                    glib::spawn_future_local(async move {
+                        let _ = run(async move {
+                            DaemonProxy::new(&bus).await?.set_compress_images(on).await
+                        })
+                        .await;
+                    });
+                });
+            }
+        });
+        this
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.held.borrow().is_empty()
+    }
+
+    pub fn connect_changed(&self, f: impl Fn() + 'static) {
+        self.changed.replace(Some(Box::new(f)));
+    }
+
+    /// Hides the files while a message is edited, and shows them after.
+    pub fn set_hidden(&self, on: bool) {
+        self.hidden.set(on);
+        self.place();
+    }
+
+    fn place(&self) {
+        let held = self.held.borrow();
+        let shown = !self.hidden.get();
+        self.widget.set_visible(shown && !held.is_empty());
+        self.compress
+            .set_visible(shown && held.iter().any(shrinkable));
+        drop(held);
+        self.show_note();
+    }
+
+    /// Whether text goes with the files, for the note.
+    pub fn set_with_text(&self, on: bool) {
+        if self.with_text.replace(on) != on {
+            self.show_note();
+        }
+    }
+
+    /// The conversation's own folder, for `own`'s chat with `peer`; what
+    /// waited there with the draft comes back.
+    pub fn open(self: &Rc<Self>, own: &str, peer: &str) {
+        let safe = |s: &str| s.replace(['/', '\\'], "_");
+        let folder = glib::user_data_dir()
+            .join("piopio")
+            .join("attached")
+            .join(safe(own))
+            .join(safe(peer));
+        self.folder.replace(Some(folder.clone()));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let found = blocking(move || {
+                let index = std::fs::read_to_string(folder.join("index")).unwrap_or_default();
+                index
+                    .lines()
+                    .filter_map(|l| l.split_once('\t'))
+                    .map(|(stored, name)| Outgoing {
+                        path: folder.join(stored),
+                        name: name.to_owned(),
+                        temporary: true,
+                        what: None,
+                    })
+                    .filter(|f| f.path.exists())
+                    .map(|f| {
+                        let (kind, size, aspect) = (f.sniffed_kind(), f.size(), aspect(&f.path));
+                        Held {
+                            file: f,
+                            kind,
+                            size,
+                            kept: true,
+                            aspect,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            if let Some(this) = weak.upgrade()
+                && !found.is_empty()
+            {
+                this.held.borrow_mut().extend(found);
+                this.redraw();
+            }
+        });
+    }
+
+    /// Adds files: copied to wait with the draft where they can be.
+    pub fn add(self: &Rc<Self>, files: Vec<Outgoing>) {
+        let folder = self.folder.borrow().clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let held = blocking(move || {
+                files
+                    .into_iter()
+                    .map(|f| {
+                        let (kind, size, aspect) = (f.sniffed_kind(), f.size(), aspect(&f.path));
+                        match folder.as_ref().and_then(|d| keep(d, &f, size)) {
+                            Some(kept) => Held {
+                                file: kept,
+                                kind,
+                                size,
+                                kept: true,
+                                aspect,
+                            },
+                            None => Held {
+                                file: f,
+                                kind,
+                                size,
+                                kept: false,
+                                aspect,
+                            },
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            if let Some(this) = weak.upgrade() {
+                this.held.borrow_mut().extend(held);
+                this.save_index();
+                this.redraw();
+            }
+        });
+    }
+
+    /// The files to send now, in order, and whether to shrink photos; the
+    /// tray empties.
+    pub fn take(self: &Rc<Self>) -> (Vec<Outgoing>, bool) {
+        let held: Vec<Held> = self.held.borrow_mut().drain(..).collect();
+        let shrink = held.iter().any(shrinkable) && self.compress.is_active();
+        self.redraw();
+        (held.into_iter().map(|h| h.file).collect(), shrink)
+    }
+
+    /// Done with a sent file: its copy goes, and the index without it.
+    pub fn sent(&self, file: &Outgoing) {
+        file.discard();
+        self.save_index();
+    }
+
+    /// Files that couldn't be sent go back in the tray.
+    pub fn put_back(self: &Rc<Self>, files: Vec<Outgoing>) {
+        self.add(files);
+    }
+
+    fn remove(self: &Rc<Self>, at: usize) {
+        let gone = {
+            let mut held = self.held.borrow_mut();
+            (at < held.len()).then(|| held.remove(at))
         };
-        let Some(window) = weak.upgrade() else {
-            file.discard();
+        if let Some(h) = gone {
+            if h.kept {
+                h.file.discard();
+            }
+            self.save_index();
+            self.redraw();
+        }
+    }
+
+    /// Lists what's kept in the folder, for next time.
+    fn save_index(&self) {
+        let Some(folder) = self.folder.borrow().clone() else {
             return;
         };
-        match written {
-            Ok(()) => offer(&window, proxy, vec![file]),
-            Err(e) => window.toast(&fill(
-                &gettext("Can’t keep the image: {error}"),
-                &[("error", &e.to_string())],
+        let mut index = String::new();
+        for h in self.held.borrow().iter().filter(|h| h.kept) {
+            if let Some(stored) = h.file.path.file_name() {
+                index.push_str(&format!("{}\t{}\n", stored.to_string_lossy(), h.file.name));
+            }
+        }
+        glib::spawn_future_local(async move {
+            let _ = blocking(move || {
+                if index.is_empty() {
+                    let _ = std::fs::remove_dir_all(&folder);
+                } else {
+                    let _ = std::fs::create_dir_all(&folder);
+                    let _ = std::fs::write(folder.join("index"), index);
+                }
+            })
+            .await;
+        });
+    }
+
+    fn show_note(&self) {
+        let held = self.held.borrow();
+        let text = self.with_text.get();
+        let mut lines = Vec::new();
+        match (held.len(), text) {
+            (0, _) | (1, false) => {}
+            (1, true) => lines.push(gettext("Your text will be sent after the file.")),
+            (_, false) => lines.push(gettext("Files will be sent individually.")),
+            (_, true) => lines.push(gettext(
+                "Files will be sent individually, with your text after them.",
             )),
         }
-    });
+        if held.iter().any(|h| !h.kept) {
+            lines.push(gettext("Too big to keep if you close Piopio."));
+        }
+        self.note.set_label(&lines.join(" "));
+        self.note
+            .set_visible(!lines.is_empty() && !self.hidden.get());
+    }
+
+    fn redraw(self: &Rc<Self>) {
+        while let Some(child) = self.row.first_child() {
+            stop_media(&child);
+            self.row.remove(&child);
+        }
+        let held = self.held.borrow();
+        let alone = held.len() == 1;
+        for (at, h) in held.iter().enumerate() {
+            self.row.append(&self.tile(at, h, alone));
+        }
+        drop(held);
+        self.place();
+        self.show_note();
+        if let Some(changed) = self.changed.borrow().as_ref() {
+            changed();
+        }
+    }
+
+    fn tile(self: &Rc<Self>, at: usize, h: &Held, alone: bool) -> gtk::Widget {
+        let high = if alone { HIGH } else { LOW };
+        let inside: gtk::Widget = match h.kind {
+            Kind::Photo | Kind::Picture | Kind::Moving => {
+                let picture = if h.kind == Kind::Moving {
+                    crate::animation::looping(&h.file.path)
+                } else {
+                    picture_preview(&h.file.path)
+                };
+                // As it is, but not very narrow or wide; side by side, square.
+                let wide = match alone {
+                    true => (f64::from(high) * h.aspect).clamp(72.0, 260.0) as i32,
+                    false => LOW,
+                };
+                picture.set_content_fit(gtk::ContentFit::Cover);
+                picture.set_can_shrink(true);
+                picture.set_size_request(-1, -1);
+                picture.set_alternative_text(Some(&h.file.name));
+                // Or it would take as much room as the picture has.
+                let clamp = adw::Clamp::builder()
+                    .maximum_size(wide)
+                    .tightening_threshold(wide)
+                    .child(&picture)
+                    .build();
+                let look = gtk::Button::builder()
+                    .child(&clamp)
+                    .tooltip_text(&h.file.name)
+                    .css_classes(["flat", "tray-picture"])
+                    .build();
+                let (path, name) = (h.file.path.clone(), h.file.name.clone());
+                look.connect_clicked(move |b| {
+                    let none = crate::viewer::Actions {
+                        save: None,
+                        copy: None,
+                    };
+                    crate::viewer::show(b, &name, &path, none);
+                });
+                let frame = gtk::Overlay::builder()
+                    .child(&look)
+                    .width_request(wide)
+                    .height_request(high)
+                    .valign(gtk::Align::Start)
+                    .overflow(gtk::Overflow::Hidden)
+                    .css_classes(["tray-frame"])
+                    .build();
+                frame.upcast()
+            }
+            Kind::Video => {
+                let video = gtk::Video::for_filename(Some(&h.file.path));
+                video.set_autoplay(false);
+                let frame = gtk::Overlay::builder()
+                    .child(&video)
+                    .width_request(high * 16 / 9)
+                    .height_request(high)
+                    .valign(gtk::Align::Start)
+                    .overflow(gtk::Overflow::Hidden)
+                    .css_classes(["tray-frame"])
+                    .build();
+                frame.upcast()
+            }
+            Kind::Audio | Kind::Other => {
+                let card = gtk::Box::builder()
+                    .spacing(10)
+                    .width_request(WIDE)
+                    .hexpand(false)
+                    .halign(gtk::Align::Start)
+                    .valign(gtk::Align::Start)
+                    .height_request(LOW / 2 + 8)
+                    .css_classes(["card", "tray-file"])
+                    .build();
+                if h.kind == Kind::Audio {
+                    let media = gtk::MediaFile::for_filename(&h.file.path);
+                    let play = gtk::Button::builder()
+                        .icon_name("media-playback-start-symbolic")
+                        .tooltip_text(gettext("Play"))
+                        .valign(gtk::Align::Center)
+                        .margin_start(8)
+                        .css_classes(["circular", "flat"])
+                        .build();
+                    let m = media.clone();
+                    play.connect_clicked(move |b| {
+                        if m.is_playing() {
+                            m.pause();
+                            b.set_icon_name("media-playback-start-symbolic");
+                            b.set_tooltip_text(Some(&gettext("Play")));
+                        } else {
+                            m.play();
+                            b.set_icon_name("media-playback-pause-symbolic");
+                            b.set_tooltip_text(Some(&gettext("Pause")));
+                        }
+                    });
+                    let b = play.clone();
+                    media.connect_ended_notify(move |m| {
+                        if m.is_ended() {
+                            b.set_icon_name("media-playback-start-symbolic");
+                        }
+                    });
+                    // The controls hold the stream, so it stops with them.
+                    let controls = gtk::MediaControls::new(Some(&media));
+                    controls.set_visible(false);
+                    card.append(&controls);
+                    card.append(&play);
+                } else {
+                    card.append(
+                        &gtk::Image::builder()
+                            .icon_name("text-x-generic-symbolic")
+                            .pixel_size(24)
+                            .margin_start(12)
+                            .build(),
+                    );
+                }
+                let words = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .valign(gtk::Align::Center)
+                    .hexpand(true)
+                    .margin_end(36)
+                    .build();
+                words.append(
+                    &gtk::Label::builder()
+                        .label(&h.file.name)
+                        .xalign(0.0)
+                        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                        .build(),
+                );
+                words.append(
+                    &gtk::Label::builder()
+                        .label(glib::format_size(h.size).as_str())
+                        .xalign(0.0)
+                        .css_classes(["caption", "dim-label"])
+                        .build(),
+                );
+                card.append(&words);
+                card.upcast()
+            }
+        };
+        let remove = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(gettext("Remove"))
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(4)
+            .margin_end(4)
+            .css_classes(["osd", "circular", "tray-remove"])
+            .build();
+        let weak = Rc::downgrade(self);
+        remove.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.remove(at);
+            }
+        });
+        let overlay = gtk::Overlay::builder()
+            .child(&inside)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .build();
+        overlay.add_overlay(&remove);
+        overlay.upcast()
+    }
+
+    /// Something went wrong with the files: said as a toast.
+    pub fn toast(&self, text: &str) {
+        if let Some(w) = self.window.upgrade() {
+            w.toast(text);
+        }
+    }
 }
 
-/// "Send Photo?" and the like, for what the camera or microphone made.
-fn send_heading(what: &str) -> String {
-    match what {
-        "Photo" => gettext("Send Photo?"),
-        "Video" => gettext("Send Video?"),
-        "Recording" => gettext("Send Recording?"),
-        _ => gettext("Send Image?"),
+/// A photo that shrinking helps.
+fn shrinkable(h: &Held) -> bool {
+    h.kind == Kind::Photo && h.size > COMPRESS_OVER
+}
+
+/// Copies (or moves, if it's ours) a file into the folder, to wait with
+/// the draft; None if it's too big or can't be.
+fn keep(folder: &Path, file: &Outgoing, size: u64) -> Option<Outgoing> {
+    if !file.temporary && size > KEEP_UP_TO {
+        return None;
     }
+    std::fs::create_dir_all(folder).ok()?;
+    let stored = folder.join(format!(
+        "{}-{}",
+        glib::monotonic_time(),
+        file.name.replace('/', "_")
+    ));
+    if !file.temporary || std::fs::rename(&file.path, &stored).is_err() {
+        std::fs::copy(&file.path, &stored).ok()?;
+        file.discard();
+    }
+    Some(Outgoing {
+        path: stored,
+        name: file.name.clone(),
+        temporary: true,
+        what: file.what,
+    })
 }
 
 #[cfg(test)]

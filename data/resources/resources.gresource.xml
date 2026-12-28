@@ -5,6 +5,8 @@
   <gresource prefix="/net/dunevent/Piopio">
     <file>style.css</file>
     <file>icons/scalable/actions/send-arrow-symbolic.svg</file>
+    <file>icons/scalable/actions/quotation-symbolic.svg</file>
+    <file>icons/scalable/actions/floppy-symbolic.svg</file>
     <file>icons/scalable/status/padlock-closed-symbolic.svg</file>
     <file>icons/scalable/status/padlock-exclamation-symbolic.svg</file>
     <file>icons/scalable/actions/replied-symbolic.svg</file>

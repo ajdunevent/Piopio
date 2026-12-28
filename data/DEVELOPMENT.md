@@ -105,10 +105,11 @@ difference, and OMEMO is on from the first message.
 
 Not yet:
 
-- **Group calls.** Dino and Movim make them with Muji (XEP-0272) and Call
-  Invites (XEP-0482): every participant calls every other through the
-  room. It needs a call window for several streams and testing against
-  both; one-to-one calls work with everyone.
+- **Sending captions.** Stateless File Sharing (XEP-0447) and SIMS
+  (XEP-0385) can carry text with a file, but many apps (Conversations
+  among them) only understand a file's link alone. Until more do, each
+  file is a message of its own, and the text another after them.
+  Captions that arrive are shown the same way: the file, then its text.
 - **SASL2, Bind 2, and FAST** (faster, password-free reconnects). tokio-xmpp
   6 can neither read SASL2's elements nor accept a stream bound at login,
   so these wait for the library.

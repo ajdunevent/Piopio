@@ -23,4 +23,5 @@ crates/piopio/src/location.rs
 crates/piopio/src/main.rs
 crates/piopio/src/members.rs
 crates/piopio/src/prefs.rs
+crates/piopio/src/viewer.rs
 crates/piopio/src/window.rs

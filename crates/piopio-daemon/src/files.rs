@@ -182,6 +182,111 @@ pub fn shared_link(message: &Message, body: &str) -> Option<String> {
     (oob.as_deref() == Some(body) && allowed(body)).then(|| body.to_owned())
 }
 
+const SFS: &str = "urn:xmpp:sfs:0";
+const URL_DATA: &str = "http://jabber.org/protocol/url-data";
+const SIMS: &str = "urn:xmpp:sims:1";
+const REFERENCE: &str = "urn:xmpp:reference:0";
+const FALLBACK: &str = "urn:xmpp:fallback:0";
+
+/// A file shared the newer ways, with text beside it: Stateless File
+/// Sharing (XEP-0447) or SIMS (XEP-0385). Every app understands the plain
+/// way (a link in the body, as OOB), so the message becomes that, and the
+/// text, if any, comes back as a message of its own, to follow it. Its id
+/// is the original's with "-caption" after it.
+pub fn split_caption(message: &mut Message) -> Option<Message> {
+    let link = message.payloads.iter().find_map(|p| {
+        if p.is("file-sharing", SFS) {
+            p.get_child("sources", SFS)?
+                .children()
+                .find(|c| c.is("url-data", URL_DATA))?
+                .attr("target")
+                .map(str::to_owned)
+        } else if p.is("reference", REFERENCE) {
+            p.get_child("media-sharing", SIMS)?
+                .get_child("sources", SIMS)?
+                .children()
+                .find(|c| c.is("reference", REFERENCE))?
+                .attr("uri")
+                .map(str::to_owned)
+        } else {
+            None
+        }
+    })?;
+    if !(allowed(&link) || link.starts_with("aesgcm://")) {
+        return None;
+    }
+    let body = message
+        .get_best_body_cloned(vec![])
+        .map(|(_, b)| b)
+        .unwrap_or_default();
+    // The text, without what's only there for apps that don't know these
+    // ways: fallback ranges, and the link itself.
+    let mut text = body.clone();
+    let ranges: Vec<(usize, usize)> = message
+        .payloads
+        .iter()
+        .filter(|p| p.is("fallback", FALLBACK))
+        .filter(|p| matches!(p.attr("for"), Some(SFS) | Some(SIMS)))
+        .flat_map(|p| {
+            p.children()
+                .filter(|c| c.name() == "body")
+                .collect::<Vec<_>>()
+        })
+        .filter_map(|b| {
+            let start = b.attr("start")?.parse().ok()?;
+            let end = b.attr("end")?.parse().ok()?;
+            Some((start, end))
+        })
+        .collect();
+    if !ranges.is_empty() {
+        // Counted in characters (code points).
+        let chars: Vec<char> = body.chars().collect();
+        text = chars
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !ranges.iter().any(|&(s, e)| (s..e).contains(i)))
+            .map(|(_, c)| *c)
+            .collect();
+    }
+    let text = text.replace(&link, "").trim().to_owned();
+    let mut caption = (!text.is_empty()).then(|| message.clone());
+    // The file: its link alone, as every app sends one.
+    message.payloads.retain(|p| {
+        !(p.is("file-sharing", SFS)
+            || p.is("reference", REFERENCE)
+            || p.is("fallback", FALLBACK)
+            || p.is("x", OOB))
+    });
+    message.bodies.clear();
+    message.bodies.insert(Default::default(), link.clone());
+    message.payloads.push(oob_element(&link));
+    if let Some(c) = caption.as_mut() {
+        c.payloads.retain(|p| {
+            !(p.is("file-sharing", SFS)
+                || p.is("reference", REFERENCE)
+                || p.is("fallback", FALLBACK)
+                || p.is("x", OOB)
+                || p.is("origin-id", "urn:xmpp:sid:0")
+                || p.is("stanza-id", "urn:xmpp:sid:0")
+                // A correction, reply or receipt request is the file's.
+                || p.is("replace", "urn:xmpp:message-correct:0")
+                || p.is("request", "urn:xmpp:receipts"))
+        });
+        let id = message
+            .payloads
+            .iter()
+            .find(|p| p.is("origin-id", "urn:xmpp:sid:0"))
+            .and_then(|o| o.attr("id"))
+            .map(str::to_owned)
+            .or_else(|| message.id.as_ref().map(|i| i.0.clone()))
+            .unwrap_or_default();
+        c.id = Some(tokio_xmpp::parsers::message::Id(format!("{id}-caption")));
+        c.bodies.clear();
+        c.bodies.insert(Default::default(), text);
+    }
+    caption
+}
+
 /// Whether a body is only an encrypted file's link (useless as a preview).
 pub fn is_file_link(body: &str) -> bool {
     let b = body.trim();
@@ -818,6 +923,73 @@ pub async fn keep_own_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(xml: &str) -> Message {
+        Message::try_from(xml.parse::<Element>().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_caption_with_a_shared_file_becomes_its_own_message() {
+        // Stateless File Sharing, the link as a fallback after the text.
+        let mut m = parse(
+            "<message xmlns='jabber:client' type='chat' id='a1'>\
+             <body>Look at this view https://h/p.jpg</body>\
+             <file-sharing xmlns='urn:xmpp:sfs:0'>\
+             <file xmlns='urn:xmpp:file:metadata:0'><name>p.jpg</name></file>\
+             <sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://h/p.jpg'/></sources>\
+             </file-sharing>\
+             <fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body start='18' end='33'/></fallback>\
+             </message>",
+        );
+        let caption = split_caption(&mut m).expect("a caption");
+        assert_eq!(m.get_best_body_cloned(vec![]).unwrap().1, "https://h/p.jpg");
+        assert_eq!(
+            shared_link(&m, "https://h/p.jpg").as_deref(),
+            Some("https://h/p.jpg")
+        );
+        assert_eq!(
+            caption.get_best_body_cloned(vec![]).unwrap().1,
+            "Look at this view"
+        );
+        assert_eq!(caption.id.unwrap().0, "a1-caption");
+        assert!(!caption.payloads.iter().any(|p| p.is("file-sharing", SFS)));
+
+        // SIMS, the body only the text.
+        let mut m = parse(
+            "<message xmlns='jabber:client' type='chat' id='b2'>\
+             <body>The summit</body>\
+             <reference xmlns='urn:xmpp:reference:0' type='data'>\
+             <media-sharing xmlns='urn:xmpp:sims:1'>\
+             <file xmlns='urn:xmpp:jingle:apps:file-transfer:5'><name>s.jpg</name></file>\
+             <sources><reference xmlns='urn:xmpp:reference:0' type='data' uri='https://h/s.jpg'/></sources>\
+             </media-sharing></reference></message>",
+        );
+        let caption = split_caption(&mut m).expect("a caption");
+        assert_eq!(m.get_best_body_cloned(vec![]).unwrap().1, "https://h/s.jpg");
+        assert_eq!(
+            caption.get_best_body_cloned(vec![]).unwrap().1,
+            "The summit"
+        );
+
+        // Only the link: the file, and nothing more.
+        let mut m = parse(
+            "<message xmlns='jabber:client' type='chat' id='c3'>\
+             <body>https://h/p.jpg</body>\
+             <file-sharing xmlns='urn:xmpp:sfs:0'><sources>\
+             <url-data xmlns='http://jabber.org/protocol/url-data' target='https://h/p.jpg'/>\
+             </sources></file-sharing></message>",
+        );
+        assert!(split_caption(&mut m).is_none());
+        assert_eq!(
+            shared_link(&m, "https://h/p.jpg").as_deref(),
+            Some("https://h/p.jpg")
+        );
+
+        // An ordinary message is left alone.
+        let mut m = parse("<message xmlns='jabber:client' type='chat'><body>hi</body></message>");
+        assert!(split_caption(&mut m).is_none());
+        assert_eq!(m.get_best_body_cloned(vec![]).unwrap().1, "hi");
+    }
 
     #[test]
     fn names_come_from_the_link() {

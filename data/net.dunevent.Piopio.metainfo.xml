@@ -61,6 +61,18 @@
   </screenshots>
 
   <releases>
+    <release version="0.4.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>A brighter app icon: a coral message typing over a gray one</li>
+          <li>Attached files wait in the message box, with your draft, until you send them; each goes as its own message, then your text</li>
+          <li>Pictures open in a viewer of their own, to zoom in and save or copy</li>
+          <li>The message menu is a row of icons, each labeled</li>
+          <li>On phones, the button for new chats floats over the chat list</li>
+          <li>Text sent with a file from other apps shows after the file</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-27">
       <description>
         <p>Group calls and screen sharing are new, and still early: please report what doesn’t work.</p>

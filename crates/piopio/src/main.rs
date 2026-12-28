@@ -23,6 +23,7 @@ mod service_link;
 mod share;
 mod styling;
 mod timefmt;
+mod viewer;
 mod window;
 
 /// A loading spinner: libadwaita's on GNOME 51, GTK's on older systems.

@@ -229,7 +229,14 @@ fn build(
             .filter(|f| std::path::Path::new(f).exists())
             .unwrap_or_else(|| d.picture.clone());
         let click = gtk::GestureClick::new();
-        click.connect_released(move |_, _, _, _| crate::chat::open_file(&path));
+        let (title, a) = (d.title.clone(), avatar.clone());
+        click.connect_released(move |_, _, _, _| {
+            let none = crate::viewer::Actions {
+                save: None,
+                copy: None,
+            };
+            crate::viewer::show(&a, &title, std::path::Path::new(&path), none);
+        });
         avatar.add_controller(click);
         avatar.set_cursor_from_name(Some("pointer"));
         avatar.set_tooltip_text(Some(&gettext("Open Picture")));

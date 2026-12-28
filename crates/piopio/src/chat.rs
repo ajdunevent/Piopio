@@ -26,6 +26,8 @@ const PAGE: u32 = 50;
 const QUICK_REACTIONS: &[&str] = &["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 type MenuAction = Box<dyn Fn(&Rc<ChatPage>)>;
+/// How many things to do with a message go side by side in its menu.
+const ACTIONS: i32 = 5;
 
 const TYPING_TRANSITION: u32 = 200;
 
@@ -107,6 +109,8 @@ pub struct ChatPage {
     decorations: RefCell<HashMap<String, gtk::Label>>,
     /// What the peer's apps support; empty while unknown.
     peer_features: RefCell<Vec<String>>,
+    /// Files that go with the next message, above the box.
+    tray: Rc<attach::Tray>,
     attach: gtk::MenuButton,
     /// Who is in a group chat, and leaving or rejoining it.
     people: gtk::MenuButton,
@@ -313,15 +317,20 @@ impl ChatPage {
             .css_classes(["flat", "circular", "composer-button"])
             .valign(gtk::Align::End)
             .build();
+        let line = gtk::Box::builder().spacing(2).build();
+        line.append(&attach);
+        line.append(&entry.widget);
+        line.append(&lock);
+        line.append(&send);
+        // Over the text, in the box, files that go with it (as in Spoon).
+        let tray = attach::Tray::new(window, proxy.inner().connection().clone());
         let unified = gtk::Box::builder()
-            .spacing(2)
+            .orientation(gtk::Orientation::Vertical)
             .hexpand(true)
             .css_classes(["composer"])
             .build();
-        unified.append(&attach);
-        unified.append(&entry.widget);
-        unified.append(&lock);
-        unified.append(&send);
+        unified.append(&tray.widget);
+        unified.append(&line);
         let row = gtk::Box::builder()
             .margin_start(8)
             .margin_end(8)
@@ -333,7 +342,9 @@ impl ChatPage {
             .orientation(gtk::Orientation::Vertical)
             .build();
         composer.append(&mode_bar);
+        composer.append(&tray.note);
         composer.append(&row);
+        composer.append(&tray.compress);
         // The bar spans the conversation; the box in it stays readable.
         let clamp = adw::Clamp::builder()
             .maximum_size(800)
@@ -442,6 +453,7 @@ impl ChatPage {
             composer: composer.clone().upcast(),
             decorations: RefCell::default(),
             peer_features: RefCell::default(),
+            tray: tray.clone(),
             attach: attach.clone(),
             people,
             is_room: Cell::new(false),
@@ -505,11 +517,29 @@ impl ChatPage {
         });
         // Send only with something to send.
         let weak = Rc::downgrade(&this);
-        entry.connect_changed(move |text| {
+        entry.connect_changed(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.send.set_sensitive(!text.trim().is_empty());
+                this.update_send();
             }
         });
+        let weak = Rc::downgrade(&this);
+        tray.connect_changed(move || {
+            if let Some(this) = weak.upgrade() {
+                this.update_send();
+            }
+        });
+        // What waited with the draft, once it's known whose chat this is.
+        {
+            let (weak, proxy) = (Rc::downgrade(&this), proxy.clone());
+            glib::spawn_future_local(async move {
+                if let Ok(peer) = run(async move { proxy.peer().await }).await
+                    && let Some(this) = weak.upgrade()
+                {
+                    let own = this.own_jid.clone();
+                    this.tray.open(&own, &peer);
+                }
+            });
+        }
         this.restore_draft();
         let weak = Rc::downgrade(&this);
         let do_send = move || {
@@ -554,8 +584,9 @@ impl ChatPage {
                     && let Some(this) = weak.upgrade()
                     && let Some(window) = this.window.upgrade()
                 {
+                    let _ = window;
                     let ext = mime.trim_start_matches("image/");
-                    attach::offer_bytes(&window, this.proxy.clone(), bytes, ext);
+                    this.offer_bytes(bytes, ext);
                     return;
                 }
                 if let Ok(Some(texture)) = clipboard.read_texture_future().await
@@ -2410,8 +2441,12 @@ impl ChatPage {
             return self.sized(&overlay, size);
         }
         if !thumbnail.is_empty() && !path.is_empty() && flag(m, "file-animated") {
-            let p = path.clone();
-            let player = crate::animation::player(&thumbnail, &path, move || open_file(&p));
+            let (weak, p, n) = (Rc::downgrade(self), path.clone(), name.clone());
+            let player = crate::animation::player(&thumbnail, &path, move || {
+                if let Some(this) = weak.upgrade() {
+                    this.view_picture(&p, &n);
+                }
+            });
             player.set_tooltip_text(Some(&name));
             return self.sized(&player, size);
         }
@@ -2422,8 +2457,15 @@ impl ChatPage {
             picture.add_css_class("attachment-picture");
             picture.set_tooltip_text(Some(&name));
             let click = gtk::GestureClick::new();
-            let p = path.clone();
-            click.connect_released(move |_, _, _, _| open_file(&p));
+            let (weak, p, n) = (Rc::downgrade(self), path.clone(), name.clone());
+            click.connect_released(move |_, _, _, _| {
+                // A picture opens in the viewer; anything else (still
+                // downloading, say) in its app, as before.
+                match weak.upgrade() {
+                    Some(this) if !p.is_empty() => this.view_picture(&p, &n),
+                    _ => open_file(&p),
+                }
+            });
             picture.add_controller(click);
             return self.sized(&picture, size);
         }
@@ -2626,11 +2668,25 @@ impl ChatPage {
         }
     }
 
-    /// A pasted or dropped picture, offered like a file.
+    /// A pasted or dropped picture, attached like a file (as PNG).
     fn offer_image(self: &Rc<Self>, texture: gdk::Texture) {
-        if let Some(window) = self.window.upgrade() {
-            attach::offer_texture(&window, self.proxy.clone(), texture);
-        }
+        self.offer_bytes(texture.save_to_png_bytes().to_vec(), "png");
+    }
+
+    /// A pasted picture as it came (`ext` names its format), attached.
+    fn offer_bytes(self: &Rc<Self>, data: Vec<u8>, ext: &str) {
+        let (weak, ext) = (Rc::downgrade(self), ext.to_owned());
+        glib::spawn_future_local(async move {
+            let written = attach::write_temporary(data, &ext).await;
+            let Some(this) = weak.upgrade() else { return };
+            match written {
+                Ok(file) => this.offer(vec![file]),
+                Err(e) => this.tray.toast(&fill(
+                    &gettext("Can’t keep the image: {error}"),
+                    &[("error", &e)],
+                )),
+            }
+        });
     }
 
     /// Asks for files to share.
@@ -2659,15 +2715,29 @@ impl ChatPage {
         );
     }
 
-    /// Asks before sending chosen or dropped files.
+    /// Attaches chosen or dropped files to the message being written.
     fn offer_files(self: &Rc<Self>, paths: Vec<std::path::PathBuf>) {
         self.offer(paths.into_iter().map(attach::Outgoing::chosen).collect());
     }
 
+    /// Puts files in the tray, to go with the next message; not while
+    /// editing, as a correction can't carry a file.
     fn offer(self: &Rc<Self>, files: Vec<attach::Outgoing>) {
-        if let Some(window) = self.window.upgrade() {
-            attach::offer(&window, self.proxy.clone(), files);
+        if matches!(*self.mode.borrow(), Mode::Edit(_)) {
+            files.iter().for_each(attach::Outgoing::discard);
+            self.tray.toast(&gettext("Files can’t be added to an edit"));
+            return;
         }
+        self.tray.add(files);
+    }
+
+    /// Send is there to press with text, or files, to send.
+    fn update_send(&self) {
+        let text = !self.entry.text().trim().is_empty();
+        let editing = matches!(*self.mode.borrow(), Mode::Edit(_));
+        self.tray.set_with_text(text);
+        self.send
+            .set_sensitive(text || (!editing && !self.tray.is_empty()));
     }
 
     /// Reaction chips under a message; tapping one adds or removes ours.
@@ -2859,11 +2929,32 @@ impl ChatPage {
         emojis.append(&more);
         content.append(&emojis);
 
-        let item = |label: &str, action: MenuAction| {
-            let text = gtk::Label::builder().label(label).xalign(0.0).build();
+        // What can be done with it: an icon each, with a word under it (a
+        // finger can't hover to find out what an icon is).
+        let grid = gtk::Grid::builder()
+            .column_homogeneous(true)
+            .css_classes(["message-actions"])
+            .build();
+        let count = Cell::new(0);
+        // `more` says it in full where a word doesn't.
+        let add = |icon: &str, label: String, more: String, action: MenuAction| {
+            let inside = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(3)
+                .valign(gtk::Align::Center)
+                .build();
+            inside.append(&gtk::Image::from_icon_name(icon));
+            inside.append(
+                &gtk::Label::builder()
+                    .label(&label)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .max_width_chars(11)
+                    .build(),
+            );
             let b = gtk::Button::builder()
-                .child(&text)
-                .css_classes(["flat", "menu-item"])
+                .child(&inside)
+                .tooltip_text(if more.is_empty() { &label } else { &more })
+                .css_classes(["flat"])
                 .build();
             let (weak, p) = (Rc::downgrade(self), popover.clone());
             b.connect_clicked(move |_| {
@@ -2872,52 +2963,78 @@ impl ChatPage {
                     action(&this);
                 }
             });
-            b
+            let at = count.replace(count.get() + 1);
+            grid.attach(&b, at % ACTIONS, at / ACTIONS, 1, 1);
+        };
+        let finish = |content: &gtk::Box| {
+            if count.get() > 0 {
+                if content.first_child().is_some() {
+                    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                }
+                content.append(&grid);
+            }
         };
         // Quoting selected text; done with the selection once it's used.
-        let quote_selection = |(label, selected): (gtk::Label, String)| {
-            item(
-                &gettext("Quote"),
-                Box::new(move |this| {
-                    label.select_region(0, 0);
-                    this.quote(&selected);
-                }),
-            )
+        let quote_selection = |(label, selected): (gtk::Label, String)| -> MenuAction {
+            Box::new(move |this| {
+                label.select_region(0, 0);
+                this.quote(&selected);
+            })
         };
         let whole_selected = match scope {
             Menu::Selection((label, selected)) => {
-                content.append(&quote_selection((label.clone(), selected.clone())));
-                content.append(&item(
-                    &gettext("Copy"),
+                add(
+                    "quotation-symbolic",
+                    gettext("Quote"),
+                    String::new(),
+                    quote_selection((label.clone(), selected.clone())),
+                );
+                add(
+                    "edit-copy-symbolic",
+                    gettext("Copy"),
+                    gettext("Copy Selected Text"),
                     Box::new(move |this| {
                         label.select_region(0, 0);
                         this.entry.clipboard().set_text(&selected);
                     }),
-                ));
+                );
+                finish(&content);
                 self.show_menu(&popover, &content);
                 return;
             }
             Menu::Whole(selected) => selected,
         };
         let reply_id = id.to_owned();
-        content.append(&item(
-            &gettext("Reply"),
+        add(
+            "mail-reply-sender-symbolic",
+            gettext("Reply"),
+            String::new(),
             Box::new(move |this| this.set_mode(Mode::Reply(reply_id.clone()))),
-        ));
+        );
         let message = self.rows.borrow().get(id).map(|(_, m)| m.clone());
         // A file's message is its link: nothing to quote or copy as text.
+        let has_file = message
+            .as_ref()
+            .is_some_and(|m| !text(m, "file-state").is_empty());
         let body = message
             .as_ref()
-            .filter(|m| text(m, "file-state").is_empty() && !flag(m, "retracted"))
+            .filter(|m| !has_file && !flag(m, "retracted"))
             .map(|m| text(m, "body"))
             .filter(|b| !b.trim().is_empty());
         if let Some(selected) = whole_selected {
-            content.append(&quote_selection(selected));
-        } else if let Some(body) = body {
-            content.append(&item(
-                &gettext("Quote"),
+            add(
+                "quotation-symbolic",
+                gettext("Quote"),
+                String::new(),
+                quote_selection(selected),
+            );
+        } else if let Some(body) = body.clone() {
+            add(
+                "quotation-symbolic",
+                gettext("Quote"),
+                String::new(),
                 Box::new(move |this| this.quote(&body)),
-            ));
+            );
         }
         let file = message.as_ref().and_then(|m| {
             let path = text(m, "file-path");
@@ -2929,60 +3046,71 @@ impl ChatPage {
                 )
             })
         });
-        let has_file = message
-            .as_ref()
-            .is_some_and(|m| !text(m, "file-state").is_empty());
+        // Copy: the picture, or the text; a file's link isn't worth it.
+        match (&file, body) {
+            (Some((path, _, true)), _) => {
+                let path = path.clone();
+                add(
+                    "edit-copy-symbolic",
+                    gettext("Copy"),
+                    gettext("Copy Image"),
+                    Box::new(move |this| this.copy_image(&path)),
+                );
+            }
+            (None, Some(body)) if !has_file => {
+                add(
+                    "edit-copy-symbolic",
+                    gettext("Copy"),
+                    gettext("Copy Text"),
+                    Box::new(move |this| this.entry.clipboard().set_text(&body)),
+                );
+            }
+            _ => {}
+        }
         let picture = message
             .as_ref()
             .filter(|m| !text(m, "file-thumbnail").is_empty() && !text(m, "file-path").is_empty())
             .map(|m| (self.picture_hidden(m), shown_kind(m)));
         if let Some((hidden, kind)) = picture {
             let target = id.to_owned();
-            let label = picture_action(kind, hidden);
-            content.append(&item(
-                &label,
+            let (icon, label) = match hidden {
+                true => ("view-reveal-symbolic", gettext("Show")),
+                false => ("view-conceal-symbolic", gettext("Hide")),
+            };
+            add(
+                icon,
+                label,
+                picture_action(kind, hidden),
                 Box::new(move |this| this.set_picture_hidden(&target, !hidden)),
-            ));
+            );
         }
-        if let Some((path, name, image)) = file {
-            if image {
-                let path = path.clone();
-                content.append(&item(
-                    &gettext("Copy Image"),
-                    Box::new(move |this| this.copy_image(&path)),
-                ));
-            }
-            content.append(&item(
-                &gettext("Save…"),
+        if let Some((path, name, _)) = file {
+            add(
+                "floppy-symbolic",
+                gettext("Save"),
+                gettext("Save As…"),
                 Box::new(move |this| this.save_file(&path, &name)),
-            ));
-        }
-        // A file's message is its link: nothing to copy as text.
-        if !has_file {
-            let copy_id = id.to_owned();
-            content.append(&item(
-                &gettext("Copy Text"),
-                Box::new(move |this| {
-                    if let Some((_, m)) = this.rows.borrow().get(&copy_id) {
-                        this.entry.clipboard().set_text(&text(m, "body"));
-                    }
-                }),
-            ));
+            );
         }
         if outgoing && can_edit {
             let edit_id = id.to_owned();
-            content.append(&item(
-                &gettext("Edit"),
+            add(
+                "document-edit-symbolic",
+                gettext("Edit"),
+                String::new(),
                 Box::new(move |this| this.set_mode(Mode::Edit(edit_id.clone()))),
-            ));
+            );
         }
         if outgoing && can_retract {
             let delete_id = id.to_owned();
-            content.append(&item(
-                &gettext("Delete for Everyone"),
+            add(
+                "user-trash-symbolic",
+                gettext("Delete"),
+                gettext("Delete for Everyone"),
                 Box::new(move |this| this.confirm_retract(delete_id.clone())),
-            ));
+            );
         }
+        finish(&content);
         self.show_menu(&popover, &content);
     }
 
@@ -3002,6 +3130,27 @@ impl ChatPage {
             });
         });
         popover.popup();
+    }
+
+    /// Shows a downloaded picture on its own, with Save and Copy.
+    fn view_picture(self: &Rc<Self>, path: &str, name: &str) {
+        let (weak, p, n) = (Rc::downgrade(self), path.to_owned(), name.to_owned());
+        let save: Box<dyn Fn()> = Box::new(move || {
+            if let Some(this) = weak.upgrade() {
+                this.save_file(&p, &n);
+            }
+        });
+        let (weak, p) = (Rc::downgrade(self), path.to_owned());
+        let copy: Box<dyn Fn()> = Box::new(move || {
+            if let Some(this) = weak.upgrade() {
+                this.copy_image(&p);
+            }
+        });
+        let actions = crate::viewer::Actions {
+            save: Some(save),
+            copy: Some(copy),
+        };
+        crate::viewer::show(&self.page, name, std::path::Path::new(path), actions);
     }
 
     /// Puts a picture itself on the clipboard (the first frame, if it
@@ -3085,7 +3234,12 @@ impl ChatPage {
                 self.mode_bar.set_visible(true);
             }
         }
+        // A correction can't carry files: those attached wait meanwhile.
+        let editing = matches!(mode, Mode::Edit(_));
+        self.tray.set_hidden(editing);
+        self.attach.set_sensitive(!editing);
         *self.mode.borrow_mut() = mode;
+        self.update_send();
         self.entry.grab_focus();
     }
 
@@ -3341,21 +3495,51 @@ impl ChatPage {
 
     fn send(self: &Rc<Self>) {
         let body = self.entry.text().to_string();
-        if body.trim().is_empty() {
+        let mode = self.mode.borrow().clone();
+        let editing = matches!(mode, Mode::Edit(_));
+        if body.trim().is_empty() && (editing || self.tray.is_empty()) {
             return;
         }
-        let mode = self.mode.borrow().clone();
+        // Files first, each a message of its own, then the text.
+        let (files, compress) = if editing {
+            (Vec::new(), false)
+        } else {
+            self.tray.take()
+        };
         self.entry.set_text("");
         // Sent: no longer a draft.
         self.save_draft();
-        *self.mode.borrow_mut() = Mode::New;
-        self.mode_bar.set_visible(false);
+        self.set_mode(Mode::New);
         // Keep typing after tapping Send, as with Enter.
         self.entry.grab_focus();
         let proxy = self.proxy.clone();
         let window = self.window.clone();
         let entry = self.entry.clone();
+        let tray = self.tray.clone();
         glib::spawn_future_local(async move {
+            let mut files = files.into_iter();
+            while let Some(file) = files.next() {
+                match attach::send(&proxy, &file, compress).await {
+                    Ok(()) => tray.sent(&file),
+                    Err(e) => {
+                        tray.toast(&fill(
+                            &gettext("Not sent: {error}"),
+                            &[("error", &client::explain(&e))],
+                        ));
+                        // What's left waits again, and so does the text.
+                        let mut back = vec![file];
+                        back.extend(files);
+                        tray.put_back(back);
+                        if entry.text().is_empty() {
+                            entry.set_text(&body);
+                        }
+                        return;
+                    }
+                }
+            }
+            if body.trim().is_empty() {
+                return;
+            }
             let text = body.clone();
             let sent = run(async move {
                 match mode {

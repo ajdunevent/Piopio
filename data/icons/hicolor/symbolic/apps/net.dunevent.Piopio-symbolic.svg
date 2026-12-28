@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <!-- Two message bubbles: the one behind, from the right, shows above and
-       beside the one in front, from the left, which has its typing dots cut
+  <!-- Two message bubbles: the one behind, from the left, shows above and
+       beside the one in front, from the right, which has its typing dots cut
        out. Drawn on the 128 grid, scaled down, with edges on whole pixels. -->
-  <g transform="scale(0.125)" fill="#2e3436">
-    <path d="M64 16 C44 16 40 20 40 40 H72 C90 40 96 46 96 64 V66 L120 70 V40 C120 20 116 16 96 16 Z"/>
+  <g transform="translate(16 0) scale(-0.125 0.125)" fill="#2e3436">
+    <path d="M64 16 C44 16 40 20 40 40 H72 C90 40 96 46 96 64 V72 H108 L120 80 V40 C120 20 116 16 96 16 Z"/>
     <path fill-rule="evenodd" d="M32 48 H64 C84 48 88 52 88 72 V80 C88 100 84 104 64 104 H20 L8 112 V72 C8 52 12 48 32 48 Z
              M24 72 A8 8 0 1 0 24 88 A8 8 0 1 0 24 72 Z
              M48 72 A8 8 0 1 0 48 88 A8 8 0 1 0 48 72 Z

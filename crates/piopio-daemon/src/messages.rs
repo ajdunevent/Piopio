@@ -465,6 +465,7 @@ pub async fn incoming(session: &Session, mut message: Message) {
             forwarded.delay,
             Some(result.id),
             Source::Archive { first_sync },
+            None,
         )
         .await;
         return;
@@ -492,24 +493,29 @@ pub async fn incoming(session: &Session, mut message: Message) {
             forwarded.delay,
             None,
             Source::Carbon,
+            None,
         )
         .await;
         return;
     }
 
     let delay = message.extract_payload::<Delay>().ok().flatten();
-    handle(session, message, delay, None, Source::Live).await;
+    handle(session, message, delay, None, Source::Live, None).await;
 }
 
+/// `split` is how the message a file and its caption were split from
+/// was encrypted (see `files::split_caption`); None for every stanza that
+/// arrives.
 async fn handle(
     session: &Session,
     mut message: Message,
     delay: Option<Delay>,
     archive_id: Option<String>,
     source: Source,
+    split: Option<&'static str>,
 ) {
     if message.type_ == MessageType::Groupchat {
-        handle_room(session, message, delay, archive_id, source).await;
+        handle_room(session, message, delay, archive_id, source, split).await;
         return;
     }
     let from_bare = message.from.as_ref().map(Jid::to_bare);
@@ -715,6 +721,23 @@ async fn handle(
             crate::omemo2::Opened::Other(crate::omemo::Decrypted::Text { .. }) => return,
         }
     }
+    v2_label = v2_label.or(split);
+
+    // A file with text beside it: the file, then the text, each a message.
+    if let Some(caption) = crate::files::split_caption(&mut message) {
+        let label = v2_label;
+        Box::pin(handle(
+            session,
+            message,
+            delay.clone(),
+            archive_id,
+            source,
+            label,
+        ))
+        .await;
+        Box::pin(handle(session, caption, delay, None, source, label)).await;
+        return;
+    }
 
     // Retractions and reactions change an earlier message and are not
     // messages themselves (their bodies are only fallbacks).
@@ -908,6 +931,7 @@ async fn handle_room(
     delay: Option<Delay>,
     archive_id: Option<String>,
     source: Source,
+    split: Option<&'static str>,
 ) {
     let Some(from) = message.from.clone() else {
         return;
@@ -1044,6 +1068,23 @@ async fn handle_room(
             }
             crate::omemo2::Opened::Other(_) => return,
         }
+    }
+    v2_label = v2_label.or(split);
+
+    // A file with text beside it: the file, then the text, each a message.
+    if let Some(caption) = crate::files::split_caption(&mut message) {
+        let label = v2_label;
+        Box::pin(handle_room(
+            session,
+            message,
+            delay.clone(),
+            archive_id,
+            source,
+            label,
+        ))
+        .await;
+        Box::pin(handle_room(session, caption, delay, None, source, label)).await;
+        return;
     }
 
     if let Some(target) = rich::retraction(&message) {
