@@ -390,8 +390,12 @@ impl Window {
         split.connect_collapsed_notify(move |_| place());
         sidebar_stack.connect_visible_child_name_notify(move |_| place_add());
 
+        // Over it all, pages that fill the window on a phone (a picture on
+        // its own, say); the chats are the first.
+        let pages = adw::NavigationView::builder().name("pages").build();
+        pages.add(&adw::NavigationPage::new(&split, &gettext("Piopio")));
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&split));
+        toasts.set_child(Some(&pages));
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -1555,7 +1559,10 @@ impl Window {
     }
 
     fn remove_conversation(&self, key: &str) {
-        if let Some(entry) = self.entries.borrow_mut().remove(key) {
+        // Not in the condition, which would hold on to the list while the
+        // row goes (as Spoon found).
+        let entry = self.entries.borrow_mut().remove(key);
+        if let Some(entry) = entry {
             self.list.remove(&entry.row);
         }
         let was_open = self.open.borrow().as_ref().is_some_and(|(k, _)| k == key);
@@ -1832,8 +1839,9 @@ fn shown_preview(entry: &Entry, on_screen: bool) -> String {
     if draft.is_empty() || on_screen {
         return entry.preview_text.clone();
     }
+    // In italics, as an unsent line (as in Spoon).
     format!(
-        "<span weight=\"bold\">{}</span> {}",
+        "<i><span weight=\"bold\">{}</span> {}</i>",
         glib::markup_escape_text(&gettext("Draft:")),
         glib::markup_escape_text(draft)
     )

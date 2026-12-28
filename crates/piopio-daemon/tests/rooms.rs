@@ -414,6 +414,7 @@ async fn members_and_moderation() {
         (pia_room.state().await.unwrap() == "error").then_some(())
     })
     .await;
+    assert_eq!(pia_room.removed().await.unwrap(), "kicked");
     let members = oli_room.get_members().await.unwrap();
     assert_eq!(
         affiliation_of(&members, "pia@localhost").as_deref(),
@@ -421,6 +422,7 @@ async fn members_and_moderation() {
     );
     pia_room.join("", "").await.unwrap();
     wait_joined(&pia_room).await;
+    assert_eq!(pia_room.removed().await.unwrap(), "");
 
     // Admin, and back.
     oli_room
@@ -445,6 +447,7 @@ async fn members_and_moderation() {
         (pia_room.state().await.unwrap() == "error").then_some(())
     })
     .await;
+    assert_eq!(pia_room.removed().await.unwrap(), "banned");
     let members = oli_room.get_members().await.unwrap();
     assert_eq!(
         affiliation_of(&members, "pia@localhost").as_deref(),

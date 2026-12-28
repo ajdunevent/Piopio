@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <!-- A conversation: a gray message from the left, with a hint of text,
        and a coral one from the right in front, typing. -->
-  <linearGradient id="g0" x1="0" y1="14" x2="0" y2="83" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9ea3c6"/><stop offset="0.25" stop-color="#9aa0c2"/><stop offset="0.5" stop-color="#8e96b5"/><stop offset="0.75" stop-color="#7986a0"/><stop offset="1" stop-color="#5d6f82"/></linearGradient>
+  <linearGradient id="g0" x1="0" y1="14" x2="0" y2="77" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9ea3c6"/><stop offset="0.25" stop-color="#9aa0c2"/><stop offset="0.5" stop-color="#8e96b5"/><stop offset="0.75" stop-color="#7986a0"/><stop offset="1" stop-color="#5d6f82"/></linearGradient>
   <linearGradient id="h0" x1="0" y1="14" x2="0" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-  <clipPath id="c0"><path d="M32 14 H76 C95.68 14 100 18.32 100 38 V54 C100 73.68 95.68 78 76 78 H20 L8 83 V38 C8 18.32 12.32 14 32 14 Z"/></clipPath>
+  <clipPath id="c0"><path d="M32 14 H76 C95.68 14 100 18.32 100 38 V48 C100 67.68 95.68 72 76 72 H20 L8 77 V38 C8 18.32 12.32 14 32 14 Z"/></clipPath>
   <g>
-    <path d="M32 14 H76 C95.68 14 100 18.32 100 38 V54 C100 73.68 95.68 78 76 78 H20 L8 83 V38 C8 18.32 12.32 14 32 14 Z" fill="#414f5e" transform="translate(0 6)"/>
-    <path d="M32 14 H76 C95.68 14 100 18.32 100 38 V54 C100 73.68 95.68 78 76 78 H20 L8 83 V38 C8 18.32 12.32 14 32 14 Z" fill="url(#g0)"/>
-    <path d="M32 14 H76 C95.68 14 100 18.32 100 38 V54 C100 73.68 95.68 78 76 78 H20 L8 83 V38 C8 18.32 12.32 14 32 14 Z" fill="none" stroke="url(#h0)" stroke-width="4" clip-path="url(#c0)"/>
+    <path d="M32 14 H76 C95.68 14 100 18.32 100 38 V48 C100 67.68 95.68 72 76 72 H20 L8 77 V38 C8 18.32 12.32 14 32 14 Z" fill="#414f5e" transform="translate(0 6)"/>
+    <path d="M32 14 H76 C95.68 14 100 18.32 100 38 V48 C100 67.68 95.68 72 76 72 H20 L8 77 V38 C8 18.32 12.32 14 32 14 Z" fill="url(#g0)"/>
+    <path d="M32 14 H76 C95.68 14 100 18.32 100 38 V48 C100 67.68 95.68 72 76 72 H20 L8 77 V38 C8 18.32 12.32 14 32 14 Z" fill="none" stroke="url(#h0)" stroke-width="4" clip-path="url(#c0)"/>
   </g>
-  <rect x="21.0" y="25" width="62.7" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/><rect x="21.0" y="36" width="31.7" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/><rect x="21.0" y="47" width="40.9" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/><rect x="21.0" y="58" width="26.4" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/>
+  <rect x="21.0" y="25" width="62.7" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/><rect x="21.0" y="36" width="48" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/><rect x="21.0" y="47" width="40.9" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/><rect x="21.0" y="58" width="26.4" height="6" rx="3" fill="#ffffff" fill-opacity="0.6"/>
 
-  <linearGradient id="g1" x1="0" y1="34" x2="0" y2="111" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#f2871f"/></linearGradient>
-  <linearGradient id="h1" x1="0" y1="34" x2="0" y2="64" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-  <clipPath id="c1"><path d="M32 34 H76 C95.68 34 100 38.32 100 58 V82 C100 101.68 95.68 106 76 106 H20 L8 111 V58 C8 38.32 12.32 34 32 34 Z"/></clipPath>
+  <linearGradient id="g1" x1="0" y1="46" x2="0" y2="117" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#f2871f"/></linearGradient>
+  <linearGradient id="h1" x1="0" y1="46" x2="0" y2="76" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <clipPath id="c1"><path d="M32 46 H76 C95.68 46 100 50.32 100 70 V88 C100 107.68 95.68 112 76 112 H20 L8 117 V70 C8 50.32 12.32 46 32 46 Z"/></clipPath>
   <g transform="translate(128 0) scale(-1 1)">
-    <path d="M32 34 H76 C95.68 34 100 38.32 100 58 V82 C100 101.68 95.68 106 76 106 H20 L8 111 V58 C8 38.32 12.32 34 32 34 Z" fill="#b55f12" transform="translate(0 6)"/>
-    <path d="M32 34 H76 C95.68 34 100 38.32 100 58 V82 C100 101.68 95.68 106 76 106 H20 L8 111 V58 C8 38.32 12.32 34 32 34 Z" fill="url(#g1)"/>
-    <path d="M32 34 H76 C95.68 34 100 38.32 100 58 V82 C100 101.68 95.68 106 76 106 H20 L8 111 V58 C8 38.32 12.32 34 32 34 Z" fill="none" stroke="url(#h1)" stroke-width="4" clip-path="url(#c1)"/>
+    <path d="M32 46 H76 C95.68 46 100 50.32 100 70 V88 C100 107.68 95.68 112 76 112 H20 L8 117 V70 C8 50.32 12.32 46 32 46 Z" fill="#b55f12" transform="translate(0 6)"/>
+    <path d="M32 46 H76 C95.68 46 100 50.32 100 70 V88 C100 107.68 95.68 112 76 112 H20 L8 117 V70 C8 50.32 12.32 46 32 46 Z" fill="url(#g1)"/>
+    <path d="M32 46 H76 C95.68 46 100 50.32 100 70 V88 C100 107.68 95.68 112 76 112 H20 L8 117 V70 C8 50.32 12.32 46 32 46 Z" fill="none" stroke="url(#h1)" stroke-width="4" clip-path="url(#c1)"/>
   </g>
 
-  <circle cx="51.0" cy="67.0" r="7.5" fill="#ffffff" fill-opacity="0.95"/><circle cx="74.0" cy="71.0" r="7.5" fill="#ffffff" fill-opacity="0.6"/><circle cx="97.0" cy="71.0" r="7.5" fill="#ffffff" fill-opacity="0.4"/>
+  <circle cx="51.0" cy="76" r="7.5" fill="#ffffff" fill-opacity="0.95"/><circle cx="74.0" cy="80" r="7.5" fill="#ffffff" fill-opacity="0.6"/><circle cx="97.0" cy="80" r="7.5" fill="#ffffff" fill-opacity="0.4"/>
 </svg>

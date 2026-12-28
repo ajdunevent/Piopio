@@ -26,6 +26,25 @@ const PAGE: u32 = 50;
 const QUICK_REACTIONS: &[&str] = &["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 type MenuAction = Box<dyn Fn(&Rc<ChatPage>)>;
+/// The button back to the newest messages: how far from the bottom and the
+/// side, and how far its count reaches from its middle (from where it
+/// starts, rightward).
+const TO_NEWEST_MARGIN: i32 = 12;
+const TO_NEWEST_EDGE: i32 = 20;
+const TO_NEWEST_INTO: i32 = 8;
+
+/// Puts the count of new messages with its left edge a little right of the
+/// button's middle, its width taking it rightward, and off the window's
+/// edge.
+fn place_count(count: &gtk::Label, button: &gtk::Button) {
+    // What they ask for includes their margins.
+    let width = |w: &gtk::Widget| {
+        w.measure(gtk::Orientation::Horizontal, -1).1 - w.margin_start() - w.margin_end()
+    };
+    let left = TO_NEWEST_EDGE + width(button.upcast_ref()) / 2 - TO_NEWEST_INTO;
+    count.set_margin_end((left - width(count.upcast_ref())).max(4));
+}
+
 /// How many things to do with a message go side by side in its menu.
 const ACTIONS: i32 = 5;
 
@@ -104,6 +123,13 @@ pub struct ChatPage {
     /// Shown while the peer is blocked, with Unblock.
     blocked_banner: adw::Banner,
     composer: gtk::Widget,
+    /// In the box's place once a group chat put us out, saying why.
+    removed_bar: gtk::Box,
+    removed_label: gtk::Label,
+    /// Under that, for someone removed (not banned).
+    join_again: gtk::Button,
+    /// Put out of the group chat: only what still works is offered.
+    out: Cell<bool>,
     /// The pictures and name beside each message.
     /// Each message's picture and name, shown only on the first of a run.
     decorations: RefCell<HashMap<String, gtk::Label>>,
@@ -121,6 +147,11 @@ pub struct ChatPage {
     me: RefCell<String>,
     messages: gtk::Box,
     scroller: gtk::ScrolledWindow,
+    /// Back to the newest messages, when they're well out of sight, with how
+    /// many came in meanwhile (as in Spoon).
+    to_newest: gtk::Button,
+    to_newest_count: gtk::Label,
+    arrived: Cell<u32>,
     entry: Composer,
     /// Shown above the box while replying or editing.
     mode_bar: gtk::Box,
@@ -354,6 +385,37 @@ impl ChatPage {
         clamp.set_hexpand(true);
         composer.append(&clamp);
 
+        // In its place once a group chat has put us out: why, and for
+        // someone removed (not banned), a way back in.
+        let removed_label = gtk::Label::builder()
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["dim-label"])
+            .build();
+        let join_again = gtk::Button::builder()
+            .label(gettext("_Join Again"))
+            .use_underline(true)
+            .halign(gtk::Align::Center)
+            .css_classes(["pill", "suggested-action"])
+            .visible(false)
+            .build();
+        let removed_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        removed_box.append(&removed_label);
+        removed_box.append(&join_again);
+        let removed_bar = gtk::Box::builder()
+            .css_classes(["composer-bar"])
+            .visible(false)
+            .build();
+        removed_box.set_hexpand(true);
+        removed_bar.append(&removed_box);
+
         let blocked_banner = adw::Banner::builder()
             .title(gettext(
                 "You blocked this contact. Their messages don’t reach you.",
@@ -406,8 +468,31 @@ impl ChatPage {
             .title(gettext("No Results"))
             .description(gettext("Only messages on this device are searched"))
             .build();
+        // The count sits on the button's lower right, its bottom in line
+        // with the button's (see update_to_newest).
+        let to_newest_count = gtk::Label::builder()
+            .css_classes(["to-newest-count"])
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::End)
+            .margin_bottom(TO_NEWEST_MARGIN)
+            .can_target(false)
+            .visible(false)
+            .build();
+        let to_newest = gtk::Button::builder()
+            .icon_name("go-bottom-symbolic")
+            .tooltip_text(gettext("Newest Messages"))
+            .css_classes(["circular", "osd", "to-newest"])
+            .build();
+        to_newest.set_halign(gtk::Align::End);
+        to_newest.set_valign(gtk::Align::End);
+        to_newest.set_margin_bottom(TO_NEWEST_MARGIN);
+        to_newest.set_margin_end(TO_NEWEST_EDGE);
+        to_newest.set_visible(false);
+        let shown = gtk::Overlay::builder().child(&scroller).build();
+        shown.add_overlay(&to_newest);
+        shown.add_overlay(&to_newest_count);
         let content = gtk::Stack::new();
-        content.add_named(&scroller, Some("history"));
+        content.add_named(&shown, Some("history"));
         content.add_named(&results_scroller, Some("results"));
         content.add_named(&nothing, Some("nothing"));
         content.set_visible_child_name("history");
@@ -427,6 +512,7 @@ impl ChatPage {
             .build();
         body.append(&content);
         body.append(&composer);
+        body.append(&removed_bar);
         view.set_content(Some(&body));
         let page = adw::NavigationPage::new(&view, "Chat");
 
@@ -451,6 +537,10 @@ impl ChatPage {
             account,
             blocked_banner: blocked_banner.clone(),
             composer: composer.clone().upcast(),
+            removed_bar,
+            removed_label,
+            join_again,
+            out: Cell::new(false),
             decorations: RefCell::default(),
             peer_features: RefCell::default(),
             tray: tray.clone(),
@@ -461,6 +551,9 @@ impl ChatPage {
             call_button: RefCell::default(),
             messages,
             scroller,
+            to_newest,
+            to_newest_count,
+            arrived: Cell::new(0),
             entry: entry.clone(),
             mode_bar,
             mode_label,
@@ -489,6 +582,7 @@ impl ChatPage {
             thumbs: RefCell::default(),
             width: Cell::new(0),
         });
+        this.install_to_newest();
         // Pictures take their room from the conversation's width.
         {
             let weak = Rc::downgrade(&this);
@@ -904,18 +998,37 @@ impl ChatPage {
             });
         }
 
+        {
+            let (room, window) = (room.clone(), self.window.clone());
+            self.join_again.connect_clicked(move |b| {
+                b.set_sensitive(false);
+                let (room, window, b) = (room.clone(), window.clone(), b.clone());
+                glib::spawn_future_local(async move {
+                    let result = run(async move { room.join("", "").await }).await;
+                    b.set_sensitive(true);
+                    if let (Err(e), Some(w)) = (result, window.upgrade()) {
+                        w.toast(&client::explain(&e));
+                    }
+                });
+            });
+        }
+
         // Anything changing: redraw the subtitle, the list and the button.
         let events = {
             let room = room.clone();
             client::forward(move || async move {
                 let occupants = room.receive_occupants_changed().await.ok()?;
                 let state = room.receive_state_changed().await;
+                let removed = room.receive_removed_changed().await;
                 let subject = room.receive_subject_changed().await;
                 let standing = room.receive_affiliation_changed().await;
                 Some(
                     futures_util::stream::once(async {}).chain(futures_util::stream::select(
                         futures_util::stream::select(occupants.map(|_| ()), standing.map(|_| ())),
-                        futures_util::stream::select(state.map(|_| ()), subject.map(|_| ())),
+                        futures_util::stream::select(
+                            futures_util::stream::select(state.map(|_| ()), removed.map(|_| ())),
+                            subject.map(|_| ()),
+                        ),
                     )),
                 )
             })
@@ -928,28 +1041,31 @@ impl ChatPage {
                 let Some(this) = weak.upgrade() else { break };
                 let r = room.clone();
                 let asked = members_shown.get();
-                let Ok((now, subject, error, occupants, nick, standing, shown)) = run(async move {
-                    let standing = r.affiliation().await.unwrap_or_default();
-                    let manager = standing == "owner" || standing == "admin";
-                    let joined = r.state().await? == "joined";
-                    let shown = if manager {
-                        Some(true)
-                    } else if asked.is_none() && joined {
-                        Some(r.get_members().await.is_ok())
-                    } else {
-                        asked
-                    };
-                    Ok::<_, zbus::Error>((
-                        r.state().await?,
-                        r.subject().await?,
-                        r.error().await?,
-                        r.get_occupants().await?,
-                        r.nick().await?,
-                        standing,
-                        shown,
-                    ))
-                })
-                .await
+                let Ok((now, subject, error, occupants, nick, standing, shown, removed)) =
+                    run(async move {
+                        let standing = r.affiliation().await.unwrap_or_default();
+                        let manager = standing == "owner" || standing == "admin";
+                        let joined = r.state().await? == "joined";
+                        let shown = if manager {
+                            Some(true)
+                        } else if asked.is_none() && joined {
+                            Some(r.get_members().await.is_ok())
+                        } else {
+                            asked
+                        };
+                        Ok::<_, zbus::Error>((
+                            r.state().await?,
+                            r.subject().await?,
+                            r.error().await?,
+                            r.get_occupants().await?,
+                            r.nick().await?,
+                            standing,
+                            shown,
+                            // An older daemon doesn't say.
+                            r.removed().await.unwrap_or_default(),
+                        ))
+                    })
+                    .await
                 else {
                     continue;
                 };
@@ -959,9 +1075,12 @@ impl ChatPage {
                 this.title.set_subtitle(&match now.as_str() {
                     "joined" => subject.lines().next().unwrap_or("").to_owned(),
                     "joining" => gettext("Joining…"),
+                    // Said in full where the box was.
+                    "error" if !removed.is_empty() => String::new(),
                     "error" => error,
                     _ => gettext("You left this group chat"),
                 });
+                this.show_removed(if now == "error" { &removed } else { "" });
                 leave.set_label(&if now == "joined" {
                     gettext("Leave")
                 } else {
@@ -1020,6 +1139,31 @@ impl ChatPage {
                 *state.borrow_mut() = now;
             }
         });
+    }
+
+    /// Once a group chat has put us out (`why`: kicked, banned, shutdown or
+    /// membership), says so where the box was, with Join Again after a
+    /// kick, and hides what can't work there now. Empty: back to normal.
+    fn show_removed(self: &Rc<Self>, why: &str) {
+        let out = !why.is_empty();
+        if out {
+            self.removed_label.set_label(&match why {
+                "kicked" => gettext("You were removed from this group chat"),
+                "banned" => gettext("You were banned from this group chat"),
+                "shutdown" => gettext("This group chat was shut down"),
+                _ => gettext("You’re no longer a member of this group chat"),
+            });
+            if self.out.get() != out {
+                self.set_mode(Mode::New);
+            }
+        }
+        self.join_again.set_visible(why == "kicked");
+        self.removed_bar.set_visible(out);
+        self.composer.set_visible(!out);
+        if let Some(b) = self.call_button.borrow().as_ref() {
+            b.set_visible(!out);
+        }
+        self.out.set(out);
     }
 
     /// Calls the peer, or starts a group call in a room: through the
@@ -1728,6 +1872,11 @@ impl ChatPage {
     }
 
     fn append(self: &Rc<Self>, m: &Dict) {
+        // Counted on the way back to the newest, if they're out of sight.
+        if !flag(m, "outgoing") && self.far_from_end() {
+            self.arrived.set(self.arrived.get() + 1);
+            self.update_to_newest();
+        }
         let row = self.row(m);
         self.messages.append(&row);
         self.messages.reorder_child_after(&self.typing, Some(&row));
@@ -2879,11 +3028,14 @@ impl ChatPage {
             .build();
 
         // For selected text, only what applies to that text.
+        // Put out of a group chat, nothing more can be sent there.
+        let out = self.out.get();
         let can_react =
-            matches!(scope, Menu::Whole(_)) && self.peer_supports("urn:xmpp:reactions:0");
-        let can_edit = self.peer_supports("urn:xmpp:message-correct:0");
-        let can_retract = self.peer_supports("urn:xmpp:message-retract:1")
-            || self.peer_supports("urn:xmpp:message-retract:0");
+            !out && matches!(scope, Menu::Whole(_)) && self.peer_supports("urn:xmpp:reactions:0");
+        let can_edit = !out && self.peer_supports("urn:xmpp:message-correct:0");
+        let can_retract = !out
+            && (self.peer_supports("urn:xmpp:message-retract:1")
+                || self.peer_supports("urn:xmpp:message-retract:0"));
         let emojis = gtk::Box::builder().spacing(2).visible(can_react).build();
         for emoji in QUICK_REACTIONS {
             let b = gtk::Button::builder()
@@ -2983,12 +3135,14 @@ impl ChatPage {
         };
         let whole_selected = match scope {
             Menu::Selection((label, selected)) => {
-                add(
-                    "quotation-symbolic",
-                    gettext("Quote"),
-                    String::new(),
-                    quote_selection((label.clone(), selected.clone())),
-                );
+                if !out {
+                    add(
+                        "quotation-symbolic",
+                        gettext("Quote"),
+                        String::new(),
+                        quote_selection((label.clone(), selected.clone())),
+                    );
+                }
                 add(
                     "edit-copy-symbolic",
                     gettext("Copy"),
@@ -3004,13 +3158,15 @@ impl ChatPage {
             }
             Menu::Whole(selected) => selected,
         };
-        let reply_id = id.to_owned();
-        add(
-            "mail-reply-sender-symbolic",
-            gettext("Reply"),
-            String::new(),
-            Box::new(move |this| this.set_mode(Mode::Reply(reply_id.clone()))),
-        );
+        if !out {
+            let reply_id = id.to_owned();
+            add(
+                "mail-reply-sender-symbolic",
+                gettext("Reply"),
+                String::new(),
+                Box::new(move |this| this.set_mode(Mode::Reply(reply_id.clone()))),
+            );
+        }
         let message = self.rows.borrow().get(id).map(|(_, m)| m.clone());
         // A file's message is its link: nothing to quote or copy as text.
         let has_file = message
@@ -3021,7 +3177,9 @@ impl ChatPage {
             .filter(|m| !has_file && !flag(m, "retracted"))
             .map(|m| text(m, "body"))
             .filter(|b| !b.trim().is_empty());
-        if let Some(selected) = whole_selected {
+        if out {
+            // Quoting goes into the box, which is gone.
+        } else if let Some(selected) = whole_selected {
             add(
                 "quotation-symbolic",
                 gettext("Quote"),
@@ -3156,14 +3314,11 @@ impl ChatPage {
     /// Puts a picture itself on the clipboard (the first frame, if it
     /// moves).
     fn copy_image(self: &Rc<Self>, path: &str) {
-        match gdk::Texture::from_filename(path) {
-            Ok(texture) => self.entry.clipboard().set_texture(&texture),
-            Err(e) => {
+        match crate::viewer::texture(std::path::Path::new(path)) {
+            Some(texture) => self.entry.clipboard().set_texture(&texture),
+            None => {
                 if let Some(w) = self.window.upgrade() {
-                    w.toast(&fill(
-                        &gettext("Couldn’t copy the picture: {error}"),
-                        &[("error", e.message())],
-                    ));
+                    w.toast(&gettext("Couldn’t copy the picture"));
                 }
             }
         }
@@ -3279,6 +3434,9 @@ impl ChatPage {
     }
 
     fn toggle_reaction(self: &Rc<Self>, id: &str, emoji: &str) {
+        if self.out.get() {
+            return;
+        }
         let Some((_, m)) = self.rows.borrow().get(id).cloned() else {
             return;
         };
@@ -3392,6 +3550,81 @@ impl ChatPage {
     fn update_header_typing(&self) {
         self.title
             .show_typing(self.peer_typing.get() && !self.near_end());
+    }
+
+    /// More than half a screen from the newest messages.
+    fn far_from_end(&self) -> bool {
+        let adj = self.scroller.vadjustment();
+        adj.upper() - adj.page_size() - adj.value() > adj.page_size() / 2.0
+    }
+
+    fn install_to_newest(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.to_newest.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.go_to_newest();
+            }
+        });
+        // While the history still glides from a flick, GTK passes the
+        // pointer's motion over it, which ends a tap: this listens to
+        // fingers alone (as Spoon found).
+        let tap = gtk::GestureClick::builder().touch_only(true).build();
+        tap.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        tap.connect_released(move |tap, _, x, y| {
+            if tap.widget().is_some_and(|b| b.contains(x, y)) {
+                tap.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(this) = weak.upgrade() {
+                    this.go_to_newest();
+                }
+            }
+        });
+        self.to_newest.add_controller(tap);
+        let adj = self.scroller.vadjustment();
+        let weak = Rc::downgrade(self);
+        adj.connect_value_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.update_to_newest();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        adj.connect_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.update_to_newest();
+            }
+        });
+    }
+
+    /// The button shows well away from the newest messages; back near them,
+    /// those that came in count as seen.
+    fn update_to_newest(&self) {
+        let away = self.far_from_end();
+        self.to_newest.set_visible(away);
+        if !away {
+            self.arrived.set(0);
+        }
+        let count = self.arrived.get();
+        let label = match count {
+            0 => String::new(),
+            1..100 => count.to_string(),
+            _ => "99+".to_owned(),
+        };
+        self.to_newest_count.set_label(&label);
+        self.to_newest_count.set_visible(away && count > 0);
+        self.place_count();
+    }
+
+    fn place_count(&self) {
+        place_count(&self.to_newest_count, &self.to_newest);
+    }
+
+    fn go_to_newest(self: &Rc<Self>) {
+        // A flick still gliding would go on from where it was.
+        self.scroller.set_kinetic_scrolling(false);
+        self.scroller.set_kinetic_scrolling(true);
+        self.arrived.set(0);
+        self.scroll_to_end();
+        self.update_to_newest();
     }
 
     fn near_end(&self) -> bool {

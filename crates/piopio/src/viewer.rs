@@ -182,12 +182,56 @@ pub struct Actions {
     pub copy: Option<Box<dyn Fn()>>,
 }
 
-/// Shows the picture at `path` over `parent`'s window.
+/// A picture file as a texture. GTK reads PNG and JPEG itself; others, in
+/// a Flatpak, go to a helper that doesn't start everywhere, so WebP and GIF
+/// are read here (as Spoon does), turned the way their camera says.
+pub fn texture(path: &Path) -> Option<gdk::Texture> {
+    use image::ImageFormat::{Gif, WebP};
+    let bytes = std::fs::read(path).ok()?;
+    if matches!(image::guess_format(&bytes), Ok(Gif | WebP))
+        && let Some(texture) = decode_here(&bytes)
+    {
+        return Some(texture);
+    }
+    gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
+}
+
+fn decode_here(bytes: &[u8]) -> Option<gdk::Texture> {
+    use image::{DynamicImage, ImageDecoder, ImageReader};
+    let reader = ImageReader::new(std::io::Cursor::new(bytes));
+    let mut decoder = reader.with_guessed_format().ok()?.into_decoder().ok()?;
+    let turn = decoder.orientation().ok()?;
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(turn);
+    let picture = picture.into_rgba8();
+    let (width, height) = picture.dimensions();
+    let texture = gdk::MemoryTexture::new(
+        i32::try_from(width).ok()?,
+        i32::try_from(height).ok()?,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(picture.into_raw()),
+        width as usize * 4,
+    );
+    Some(texture.upcast())
+}
+
+/// Shows the picture at `path` over `parent`'s window: as a dialog where
+/// there's room, and on a narrow screen as a page that fills the window,
+/// which a dialog never does (as in Spoon).
 pub fn show(parent: &impl IsA<gtk::Widget>, name: &str, path: &Path, actions: Actions) {
     let picture = if crate::animation::is_animated(path) {
         crate::animation::looping(path)
     } else {
-        gtk::Picture::for_filename(path)
+        // Read away from the window's thread.
+        let picture = gtk::Picture::new();
+        let (p, file) = (picture.downgrade(), path.to_owned());
+        glib::spawn_future_local(async move {
+            let read = gtk::gio::spawn_blocking(move || texture(&file)).await;
+            if let (Some(p), Ok(Some(t))) = (p.upgrade(), read) {
+                p.set_paintable(Some(&t));
+            }
+        });
+        picture
     };
     let viewer = Viewer::new(picture);
     let header = adw::HeaderBar::new();
@@ -210,6 +254,20 @@ pub fn show(parent: &impl IsA<gtk::Widget>, name: &str, path: &Path, actions: Ac
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&viewer.scroll));
+    // What the gestures are about has to last as long as it's shown.
+    let keep = RefCell::new(Some(viewer));
+    if let Some(pages) = narrow_pages(parent.upcast_ref()) {
+        let page = adw::NavigationPage::builder()
+            .title(name)
+            .child(&view)
+            .css_classes(["viewer"])
+            .build();
+        page.connect_hidden(move |_| {
+            keep.take();
+        });
+        pages.push(&page);
+        return;
+    }
     let dialog = adw::Dialog::builder()
         .title(name)
         .content_width(1000)
@@ -218,11 +276,28 @@ pub fn show(parent: &impl IsA<gtk::Widget>, name: &str, path: &Path, actions: Ac
         .css_classes(["viewer"])
         .build();
     dialog.present(Some(parent));
-    // What the gestures are about has to last as long as the dialog.
-    let keep = RefCell::new(Some(viewer));
     dialog.connect_closed(move |_| {
         keep.take();
     });
+}
+
+/// The window's pages, on a narrow screen (where the chat list and a chat
+/// don't fit side by side); None where a dialog has room.
+fn narrow_pages(widget: &gtk::Widget) -> Option<adw::NavigationView> {
+    let mut at = widget.parent();
+    let mut narrow = false;
+    while let Some(w) = at {
+        if let Some(split) = w.downcast_ref::<adw::NavigationSplitView>() {
+            narrow = split.is_collapsed();
+        }
+        if w.widget_name() == "pages"
+            && let Some(pages) = w.downcast_ref::<adw::NavigationView>()
+        {
+            return narrow.then(|| pages.clone());
+        }
+        at = w.parent();
+    }
+    None
 }
 
 /// Where to scroll to so that what's at a point stays there, as the picture
@@ -236,6 +311,19 @@ fn moved(value: f64, at: f64, view: f64, before: f64, after: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::moved;
+    use adw::prelude::*;
+
+    #[test]
+    fn webp_is_read_here() {
+        // What GTK would hand to a helper that may not start.
+        let path = std::env::temp_dir().join(format!("piopio-{}.webp", std::process::id()));
+        image::RgbaImage::from_pixel(6, 4, image::Rgba([200, 90, 40, 255]))
+            .save_with_format(&path, image::ImageFormat::WebP)
+            .unwrap();
+        let texture = super::texture(&path).expect("a texture");
+        assert_eq!((texture.width(), texture.height()), (6, 4));
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn zooming_stays_put() {

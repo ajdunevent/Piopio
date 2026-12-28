@@ -53,6 +53,9 @@ pub struct Live {
     /// joining, joined, error or left.
     pub state: String,
     pub error: String,
+    /// Why the room put us out, when it did: kicked, banned, shutdown or
+    /// membership (lost it); otherwise empty.
+    pub removed: String,
     pub subject: String,
     pub occupants: BTreeMap<String, Occupant>,
     /// Whether joining was already retried (see presence errors).
@@ -222,6 +225,7 @@ pub async fn join_with(
             l.nick = nick;
             l.state = "joining".into();
             l.error.clear();
+            l.removed.clear();
         })
         .await;
     room_changed(session, room.as_str()).await;
@@ -523,7 +527,12 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
     let Some(nick) = from.resource().map(|r| r.to_string()) else {
         // Presence from the room itself (errors to a join without a nick).
         if presence.type_ == PresenceType::Error {
-            set_error(session, room.as_str(), "The room refused us").await;
+            set_error(
+                session,
+                room.as_str(),
+                &gettext("The group chat refused to let you in"),
+            )
+            .await;
         }
         return true;
     };
@@ -568,16 +577,23 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                     return true;
                 }
                 let text = match why.as_str() {
-                    "conflict" => "Someone in the room already uses that nickname",
-                    "not-authorized" => "The room needs a password",
-                    "registration-required" => "Only members can join this room",
-                    "forbidden" => "You are banned from this room",
-                    "item-not-found" => "The room doesn't exist",
-                    "not-allowed" => "The room can't be created",
-                    "service-unavailable" => "The room is full",
-                    _ => "The room refused us",
+                    "conflict" => gettext("Someone in the group chat already uses that nickname"),
+                    "not-authorized" => gettext("The group chat needs a password"),
+                    "registration-required" => gettext("Only members can join this group chat"),
+                    "forbidden" => gettext("You are banned from this group chat"),
+                    "item-not-found" => gettext("The group chat doesn’t exist"),
+                    "not-allowed" => gettext("The group chat can’t be created"),
+                    "service-unavailable" => gettext("The group chat is full"),
+                    _ => gettext("The group chat refused to let you in"),
                 };
-                set_error(session, room.as_str(), text).await;
+                set_error(session, room.as_str(), &text).await;
+                if why == "forbidden" {
+                    session
+                        .rooms
+                        .update(room.as_str(), |l| l.removed = "banned".into())
+                        .await;
+                    room_changed(session, room.as_str()).await;
+                }
             }
         }
         PresenceType::Unavailable => {
@@ -598,28 +614,46 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                 if let Some(new) = new_nick {
                     session.rooms.update(room.as_str(), |l| l.nick = new).await;
                 } else {
-                    let error = if statuses.contains(&Status::Kicked) {
-                        "You were removed from the room"
-                    } else if statuses.contains(&Status::Banned) {
-                        "You are banned from this room"
+                    // Put out of the room: why, for the window to say.
+                    let removed = if statuses.contains(&Status::Banned) {
+                        "banned"
+                    } else if statuses.contains(&Status::Kicked) {
+                        "kicked"
                     } else if statuses.contains(&Status::ServiceShutdown) {
-                        "The room's service shut down"
+                        "shutdown"
                     } else if statuses.contains(&Status::RemovalFromRoom)
                         || statuses.contains(&Status::ConfigMembersOnly)
                     {
-                        "You are no longer a member of the room"
+                        "membership"
                     } else {
                         ""
                     };
+                    let error = match removed {
+                        "banned" => gettext("You were banned from this group chat"),
+                        "kicked" => gettext("You were removed from this group chat"),
+                        "shutdown" => gettext("This group chat was shut down"),
+                        "membership" => gettext("You’re no longer a member of this group chat"),
+                        _ => String::new(),
+                    };
+                    // Not joined again by itself when we come back online,
+                    // here; other devices keep their own bookmark.
+                    if !removed.is_empty()
+                        && let Ok(Some(mut row)) = session.store.room(live.conversation).await
+                        && row.autojoin
+                    {
+                        row.autojoin = false;
+                        let _ = session.store.set_room(row).await;
+                    }
                     session
                         .rooms
                         .update(room.as_str(), |l| {
                             l.occupants.clear();
+                            l.removed = removed.into();
                             if error.is_empty() {
                                 l.state = "left".into();
                             } else {
                                 l.state = "error".into();
-                                l.error = error.into();
+                                l.error = error;
                             }
                         })
                         .await;
@@ -649,6 +683,7 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                         l.nick = nick.clone();
                         l.state = "joined".into();
                         l.error.clear();
+                        l.removed.clear();
                         l.retried = false;
                     }
                 })
@@ -1272,6 +1307,7 @@ async fn room_changed(session: &Shared, room: &str) {
         let e = iface.signal_emitter();
         let _ = object.state_changed(e).await;
         let _ = object.error_changed(e).await;
+        let _ = object.removed_changed(e).await;
         let _ = object.nick_changed(e).await;
         let _ = object.subject_changed(e).await;
         let _ = object.owner_changed(e).await;
@@ -1325,6 +1361,13 @@ impl RoomObject {
     #[zbus(property)]
     async fn error(&self) -> String {
         self.live().await.error
+    }
+
+    /// Why the room put us out, if it did: kicked, banned, shutdown or
+    /// membership.
+    #[zbus(property)]
+    async fn removed(&self) -> String {
+        self.live().await.removed
     }
 
     #[zbus(property)]

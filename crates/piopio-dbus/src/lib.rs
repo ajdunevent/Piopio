@@ -415,7 +415,7 @@ pub trait Conversation {
 }
 
 /// Version of the Room interface implemented by this build.
-pub const ROOM_API_VERSION: u32 = 1;
+pub const ROOM_API_VERSION: u32 = 2;
 
 /// Client side of `net.dunevent.Piopio.Room`, on group chat conversations.
 #[zbus::proxy(
@@ -434,6 +434,10 @@ pub trait Room {
     /// Why joining failed, when State is error.
     #[zbus(property)]
     fn error(&self) -> zbus::Result<String>;
+    /// Why the room put us out, if it did: kicked, banned, shutdown or
+    /// membership; otherwise empty.
+    #[zbus(property)]
+    fn removed(&self) -> zbus::Result<String>;
 
     /// Who is in the room. Keys: nick, jid, role, affiliation, show.
     fn get_occupants(&self) -> zbus::Result<Vec<Dict>>;

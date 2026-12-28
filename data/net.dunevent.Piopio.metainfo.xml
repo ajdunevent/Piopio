@@ -61,6 +61,17 @@
   </screenshots>
 
   <releases>
+    <release version="0.4.1" date="2026-12-28">
+      <description>
+        <ul>
+          <li>A button takes you back to the newest messages, showing how many came in meanwhile</li>
+          <li>Being removed or banned from a group chat, or its shutting down, is said plainly where the message box was, with Join Again after a removal</li>
+          <li>WebP and GIF pictures open in the viewer, which fills the window on phones</li>
+          <li>Drafts in the chat list are in italics</li>
+          <li>The app icon’s bubbles fill more of their space</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-27">
       <description>
         <ul>

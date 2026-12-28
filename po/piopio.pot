@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Piopio\n"
 "Report-Msgid-Bugs-To: https://dev.dunevent.net/aj/Piopio/issues\n"
-"POT-Creation-Date: 2026-12-27 21:46-0600\n"
+"POT-Creation-Date: 2026-12-28 08:50-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -193,7 +193,7 @@ msgstr ""
 msgid "the retraction could not be sent"
 msgstr ""
 
-#: crates/piopio-daemon/src/notify.rs:228 crates/piopio/src/window.rs:1898
+#: crates/piopio-daemon/src/notify.rs:228 crates/piopio/src/window.rs:1906
 msgid "Encrypted message"
 msgstr ""
 
@@ -216,7 +216,7 @@ msgid "Video call"
 msgstr ""
 
 #: crates/piopio-daemon/src/notify.rs:415 crates/piopio/src/callbar.rs:181
-#: crates/piopio/src/chat.rs:224
+#: crates/piopio/src/chat.rs:255
 msgid "Call"
 msgstr ""
 
@@ -237,7 +237,7 @@ msgid "Voice"
 msgstr ""
 
 #: crates/piopio-daemon/src/notify.rs:468 crates/piopio/src/callbar.rs:97
-#: crates/piopio/src/window.rs:1915
+#: crates/piopio/src/window.rs:1923
 msgid "Video"
 msgstr ""
 
@@ -254,30 +254,78 @@ msgstr ""
 msgid "unknown device"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:935
+#: crates/piopio-daemon/src/rooms.rs:533 crates/piopio-daemon/src/rooms.rs:587
+msgid "The group chat refused to let you in"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:580
+msgid "Someone in the group chat already uses that nickname"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:581
+msgid "The group chat needs a password"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:582
+msgid "Only members can join this group chat"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:583
+msgid "You are banned from this group chat"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:584
+msgid "The group chat doesn’t exist"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:585
+msgid "The group chat can’t be created"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:586
+msgid "The group chat is full"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:632 crates/piopio/src/chat.rs:1152
+msgid "You were banned from this group chat"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:633 crates/piopio/src/chat.rs:1151
+msgid "You were removed from this group chat"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:634 crates/piopio/src/chat.rs:1153
+msgid "This group chat was shut down"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:635 crates/piopio/src/chat.rs:1154
+msgid "You’re no longer a member of this group chat"
+msgstr ""
+
+#: crates/piopio-daemon/src/rooms.rs:970
 msgid "You aren’t allowed to do that in this group chat"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:939
+#: crates/piopio-daemon/src/rooms.rs:974
 msgid "A group chat needs at least one owner"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:945
+#: crates/piopio-daemon/src/rooms.rs:980
 msgid "The group chat refused: {error}"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:1370
-#: crates/piopio-daemon/src/rooms.rs:1393
-#: crates/piopio-daemon/src/rooms.rs:1432
-#: crates/piopio-daemon/src/rooms.rs:1461
-#: crates/piopio-daemon/src/rooms.rs:1487
-#: crates/piopio-daemon/src/rooms.rs:1505
-#: crates/piopio-daemon/src/rooms.rs:1527
+#: crates/piopio-daemon/src/rooms.rs:1413
+#: crates/piopio-daemon/src/rooms.rs:1436
+#: crates/piopio-daemon/src/rooms.rs:1475
+#: crates/piopio-daemon/src/rooms.rs:1504
+#: crates/piopio-daemon/src/rooms.rs:1530
+#: crates/piopio-daemon/src/rooms.rs:1548
+#: crates/piopio-daemon/src/rooms.rs:1570
 msgid "not a room"
 msgstr ""
 
-#: crates/piopio-daemon/src/rooms.rs:1396
-#: crates/piopio-daemon/src/rooms.rs:1508
+#: crates/piopio-daemon/src/rooms.rs:1439
+#: crates/piopio-daemon/src/rooms.rs:1551
 msgid "not a valid JID"
 msgstr ""
 
@@ -341,7 +389,7 @@ msgstr ""
 msgid "Hang Up"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:277 crates/piopio/src/window.rs:1310
+#: crates/piopio/src/calls.rs:277 crates/piopio/src/window.rs:1314
 msgid "Muted"
 msgstr ""
 
@@ -417,7 +465,7 @@ msgstr ""
 msgid "Waiting for others…"
 msgstr ""
 
-#: crates/piopio/src/calls.rs:901 crates/piopio/src/chat.rs:961
+#: crates/piopio/src/calls.rs:901 crates/piopio/src/chat.rs:1077
 msgid "Joining…"
 msgstr ""
 
@@ -541,8 +589,8 @@ msgstr ""
 msgid "Starting…"
 msgstr ""
 
-#: crates/piopio/src/capture.rs:1679 crates/piopio/src/chat.rs:1294
-#: crates/piopio/src/chat.rs:3320 crates/piopio/src/details.rs:503
+#: crates/piopio/src/capture.rs:1679 crates/piopio/src/chat.rs:1438
+#: crates/piopio/src/chat.rs:3478 crates/piopio/src/details.rs:503
 #: crates/piopio/src/dialogs.rs:654 crates/piopio/src/dialogs.rs:708
 #: crates/piopio/src/dialogs.rs:813 crates/piopio/src/encryption.rs:417
 #: crates/piopio/src/members.rs:367 crates/piopio/src/members.rs:521
@@ -565,435 +613,443 @@ msgstr ""
 msgid "Recording Stopped"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:57 crates/piopio/src/chat.rs:3904
-#: crates/piopio/src/window.rs:1350
+#: crates/piopio/src/chat.rs:76 crates/piopio/src/chat.rs:4137
+#: crates/piopio/src/window.rs:1354
 msgid "Typing…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:193 crates/piopio/src/details.rs:201
+#: crates/piopio/src/chat.rs:224 crates/piopio/src/details.rs:201
 msgid "Conversation Details"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:197 crates/piopio/src/chat.rs:847
+#: crates/piopio/src/chat.rs:228 crates/piopio/src/chat.rs:941
 msgid "Occupants"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:205
+#: crates/piopio/src/chat.rs:236
 msgid "Conversation _Details…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:208 crates/piopio/src/details.rs:542
+#: crates/piopio/src/chat.rs:239 crates/piopio/src/details.rs:542
 msgid "_Delete Conversation…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:211
+#: crates/piopio/src/chat.rs:242
 msgid "Conversation Menu"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:217 crates/piopio/src/chat.rs:367
+#: crates/piopio/src/chat.rs:248 crates/piopio/src/chat.rs:429
 msgid "Search Conversation"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:266
+#: crates/piopio/src/chat.rs:297
 msgid "Cancel"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:286
+#: crates/piopio/src/chat.rs:317
 msgid "Send"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:297 crates/piopio/src/chat.rs:1437
-#: crates/piopio/src/chat.rs:1492
+#: crates/piopio/src/chat.rs:328 crates/piopio/src/chat.rs:1581
+#: crates/piopio/src/chat.rs:1636
 msgid "Encrypted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:314
+#: crates/piopio/src/chat.rs:345
 msgid "Share"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:359
+#: crates/piopio/src/chat.rs:396
+msgid "_Join Again"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:421
 msgid "You blocked this contact. Their messages don’t reach you."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:361 crates/piopio/src/details.rs:481
+#: crates/piopio/src/chat.rs:423 crates/piopio/src/details.rs:481
 msgid "_Unblock"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:406
+#: crates/piopio/src/chat.rs:468
 msgid "No Results"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:407
+#: crates/piopio/src/chat.rs:469
 msgid "Only messages on this device are searched"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:760 crates/piopio/src/chat.rs:1099
+#: crates/piopio/src/chat.rs:483
+msgid "Newest Messages"
+msgstr ""
+
+#: crates/piopio/src/chat.rs:854 crates/piopio/src/chat.rs:1243
 msgid "_Voice Call"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:761 crates/piopio/src/chat.rs:1102
+#: crates/piopio/src/chat.rs:855 crates/piopio/src/chat.rs:1246
 msgid "V_ideo Call"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:829 crates/piopio/src/chat.rs:966
+#: crates/piopio/src/chat.rs:923 crates/piopio/src/chat.rs:1085
 msgid "Leave"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:866 crates/piopio/src/chat.rs:995
+#: crates/piopio/src/chat.rs:960 crates/piopio/src/chat.rs:1114
 msgid "View People"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:963
+#: crates/piopio/src/chat.rs:1081
 msgid "You left this group chat"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:968 crates/piopio/src/dialogs.rs:211
-#: crates/piopio/src/window.rs:928
+#: crates/piopio/src/chat.rs:1087 crates/piopio/src/dialogs.rs:211
+#: crates/piopio/src/window.rs:932
 msgid "Join"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:979
+#: crates/piopio/src/chat.rs:1098
 msgid "{count} online now"
 msgid_plural "{count} online now"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/piopio/src/chat.rs:993
+#: crates/piopio/src/chat.rs:1112
 msgid "View All Members"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1010 crates/piopio/src/members.rs:119
+#: crates/piopio/src/chat.rs:1129 crates/piopio/src/members.rs:119
 msgid "Owner"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1012 crates/piopio/src/members.rs:120
+#: crates/piopio/src/chat.rs:1131 crates/piopio/src/members.rs:120
 msgid "Admin"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1060
+#: crates/piopio/src/chat.rs:1204
 msgid "Couldn’t call: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1279
+#: crates/piopio/src/chat.rs:1423
 msgid "Leave and Delete Group Chat?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1281
+#: crates/piopio/src/chat.rs:1425
 msgid "Delete Conversation?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1285
+#: crates/piopio/src/chat.rs:1429
 msgid ""
 "You leave the group chat, it is removed from your other devices’ bookmarks, "
 "and its history is deleted from this computer."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1289
+#: crates/piopio/src/chat.rs:1433
 msgid ""
 "Its history is deleted from this computer. It comes back if they write again."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1295 crates/piopio/src/chat.rs:3321
+#: crates/piopio/src/chat.rs:1439 crates/piopio/src/chat.rs:3479
 msgid "_Delete"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1442 crates/piopio/src/chat.rs:1474
-#: crates/piopio/src/chat.rs:1493
+#: crates/piopio/src/chat.rs:1586 crates/piopio/src/chat.rs:1618
+#: crates/piopio/src/chat.rs:1637
 msgid "Not Encrypted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1458
+#: crates/piopio/src/chat.rs:1602
 msgid ""
 "Only private group chats can be encrypted. Everyone in this one can read "
 "messages without a key."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1461
+#: crates/piopio/src/chat.rs:1605
 msgid "Their apps don’t support OMEMO, so messages can’t be encrypted."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1618 crates/piopio/src/chat.rs:1786
+#: crates/piopio/src/chat.rs:1762 crates/piopio/src/chat.rs:1935
 msgid "You"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1825
+#: crates/piopio/src/chat.rs:1974
 msgid "The message replied to isn’t in this chat’s history"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1886
+#: crates/piopio/src/chat.rs:2035
 msgid "Go to the First Reply"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1888 crates/piopio/src/chat.rs:2190
+#: crates/piopio/src/chat.rs:2037 crates/piopio/src/chat.rs:2339
 msgid "Go to Reply"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2027
+#: crates/piopio/src/chat.rs:2176
 msgid "Message Menu"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2087
+#: crates/piopio/src/chat.rs:2236
 msgid "Go to Message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2105
+#: crates/piopio/src/chat.rs:2254
 msgid "This message was deleted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2108
+#: crates/piopio/src/chat.rs:2257
 msgid "This message was encrypted for other devices and can’t be read here."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2219
+#: crates/piopio/src/chat.rs:2368
 msgid "edited"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2228
+#: crates/piopio/src/chat.rs:2377
 msgid "Sent from a device you haven’t trusted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2237
+#: crates/piopio/src/chat.rs:2386
 msgid "Not encrypted"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2427
+#: crates/piopio/src/chat.rs:2576
 msgid "Play Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2501
+#: crates/piopio/src/chat.rs:2650
 msgid "Uploading…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2502
+#: crates/piopio/src/chat.rs:2651
 msgid "Downloading…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2503
+#: crates/piopio/src/chat.rs:2652
 msgid "Couldn’t transfer the file"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2521
+#: crates/piopio/src/chat.rs:2670
 msgid "Open"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2531
+#: crates/piopio/src/chat.rs:2680
 msgid "Download"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2575
+#: crates/piopio/src/chat.rs:2724
 msgid "Hidden Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2577
+#: crates/piopio/src/chat.rs:2726
 msgid "Hidden Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2584
+#: crates/piopio/src/chat.rs:2733
 msgid "Click to show"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2645 crates/piopio/src/chat.rs:3526
-#: crates/piopio/src/chat.rs:3558
+#: crates/piopio/src/chat.rs:2794 crates/piopio/src/chat.rs:3759
+#: crates/piopio/src/chat.rs:3791
 msgid "Not sent: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2685
+#: crates/piopio/src/chat.rs:2834
 msgid "Can’t keep the image: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2698
+#: crates/piopio/src/chat.rs:2847
 msgid "Share Files"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2728
+#: crates/piopio/src/chat.rs:2877
 msgid "Files can’t be added to an edit"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2780
+#: crates/piopio/src/chat.rs:2929
 msgid "Remove your reaction"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2782
+#: crates/piopio/src/chat.rs:2931
 msgid "React with this too"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2891
+#: crates/piopio/src/chat.rs:3043
 msgid "React"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2906
+#: crates/piopio/src/chat.rs:3058
 msgid "More Reactions"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2988 crates/piopio/src/chat.rs:3027
-#: crates/piopio/src/chat.rs:3034
+#: crates/piopio/src/chat.rs:3141 crates/piopio/src/chat.rs:3185
+#: crates/piopio/src/chat.rs:3192
 msgid "Quote"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2994 crates/piopio/src/chat.rs:3055
-#: crates/piopio/src/chat.rs:3063
+#: crates/piopio/src/chat.rs:3148 crates/piopio/src/chat.rs:3213
+#: crates/piopio/src/chat.rs:3221
 msgid "Copy"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:2995
+#: crates/piopio/src/chat.rs:3149
 msgid "Copy Selected Text"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3010
+#: crates/piopio/src/chat.rs:3165
 msgid "Reply"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3056 crates/piopio/src/viewer.rs:205
+#: crates/piopio/src/chat.rs:3214 crates/piopio/src/viewer.rs:249
 msgid "Copy Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3064
+#: crates/piopio/src/chat.rs:3222
 msgid "Copy Text"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3077
+#: crates/piopio/src/chat.rs:3235
 msgid "Show"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3078
+#: crates/piopio/src/chat.rs:3236
 msgid "Hide"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3090
+#: crates/piopio/src/chat.rs:3248
 msgid "Save"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3091 crates/piopio/src/viewer.rs:197
+#: crates/piopio/src/chat.rs:3249 crates/piopio/src/viewer.rs:241
 msgid "Save As…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3099
+#: crates/piopio/src/chat.rs:3257
 msgid "Edit"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3108
+#: crates/piopio/src/chat.rs:3266
 msgid "Delete"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3109
+#: crates/piopio/src/chat.rs:3267
 msgid "Delete for Everyone"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3164
-msgid "Couldn’t copy the picture: {error}"
+#: crates/piopio/src/chat.rs:3321
+msgid "Couldn’t copy the picture"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3178
+#: crates/piopio/src/chat.rs:3333
 msgid "Save File"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3200
+#: crates/piopio/src/chat.rs:3355
 msgid "Saved"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3202
+#: crates/piopio/src/chat.rs:3357
 msgid "Couldn’t save the file: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3225
+#: crates/piopio/src/chat.rs:3380
 msgid "Replying to “{message}”"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3233
+#: crates/piopio/src/chat.rs:3388
 msgid "Editing message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3302
+#: crates/piopio/src/chat.rs:3460
 msgid "Reaction not sent: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3314
+#: crates/piopio/src/chat.rs:3472
 msgid "Delete for Everyone?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3316
+#: crates/piopio/src/chat.rs:3474
 msgid ""
 "The message is removed here and for everyone whose app supports it. Others "
 "may already have read it."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3335
+#: crates/piopio/src/chat.rs:3493
 msgid "Not deleted: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3595 crates/piopio/src/window.rs:1925
+#: crates/piopio/src/chat.rs:3828 crates/piopio/src/window.rs:1933
 msgid "Location"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3604 crates/piopio/src/location.rs:202
+#: crates/piopio/src/chat.rs:3837 crates/piopio/src/location.rs:202
 msgid "Within {metres} m"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3624
+#: crates/piopio/src/chat.rs:3857
 msgid "Open in Maps"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3637
+#: crates/piopio/src/chat.rs:3870
 msgid "Copy Coordinates"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3779
+#: crates/piopio/src/chat.rs:4012
 msgid "Choose _File…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3781
+#: crates/piopio/src/chat.rs:4014
 msgid "Take _Photo…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3784
+#: crates/piopio/src/chat.rs:4017
 msgid "Record _Audio…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3787
+#: crates/piopio/src/chat.rs:4020
 msgid "Record _Video…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3789
+#: crates/piopio/src/chat.rs:4022
 msgid "_Location…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3834
+#: crates/piopio/src/chat.rs:4067
 msgid "Show Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3835
+#: crates/piopio/src/chat.rs:4068
 msgid "Hide Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3836
+#: crates/piopio/src/chat.rs:4069
 msgid "Show Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3837
+#: crates/piopio/src/chat.rs:4070
 msgid "Hide Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4020
+#: crates/piopio/src/chat.rs:4253
 msgid "Message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4249
+#: crates/piopio/src/chat.rs:4482
 msgid "Sending"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4250
+#: crates/piopio/src/chat.rs:4483
 msgid "Sent to the server"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4251
+#: crates/piopio/src/chat.rs:4484
 msgid "Delivered"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4252
+#: crates/piopio/src/chat.rs:4485
 msgid "Read"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4253
+#: crates/piopio/src/chat.rs:4486
 msgid "Not sent"
 msgstr ""
 
@@ -1237,7 +1293,7 @@ msgid "New Chat"
 msgstr ""
 
 #: crates/piopio/src/dialogs.rs:465 crates/piopio/src/dialogs.rs:478
-#: crates/piopio/src/window.rs:1670
+#: crates/piopio/src/window.rs:1677
 msgid "Accounts"
 msgstr ""
 
@@ -1770,7 +1826,7 @@ msgstr ""
 msgid "Unread"
 msgstr ""
 
-#: crates/piopio/src/window.rs:75 crates/piopio/src/window.rs:1312
+#: crates/piopio/src/window.rs:75 crates/piopio/src/window.rs:1316
 msgid "Pinned"
 msgstr ""
 
@@ -1786,7 +1842,7 @@ msgstr ""
 msgid "No Chats Yet"
 msgstr ""
 
-#: crates/piopio/src/window.rs:246 crates/piopio/src/window.rs:1706
+#: crates/piopio/src/window.rs:246 crates/piopio/src/window.rs:1713
 msgid "Start one with the + button."
 msgstr ""
 
@@ -1826,62 +1882,62 @@ msgstr ""
 msgid "No Chat Selected"
 msgstr ""
 
-#: crates/piopio/src/window.rs:398
+#: crates/piopio/src/window.rs:396 crates/piopio/src/window.rs:402
 msgid "Piopio"
 msgstr ""
 
-#: crates/piopio/src/window.rs:862
+#: crates/piopio/src/window.rs:866
 msgid "Can't Reach the Piopio Service"
 msgstr ""
 
-#: crates/piopio/src/window.rs:923
+#: crates/piopio/src/window.rs:927
 msgid "{who} invited you to {room}"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1062
+#: crates/piopio/src/window.rs:1066
 msgid "Connecting {address}…"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1666
+#: crates/piopio/src/window.rs:1673
 msgid "All Accounts"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1679
+#: crates/piopio/src/window.rs:1686
 msgid "{chats} · {account}"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1698
+#: crates/piopio/src/window.rs:1705
 msgid "No Unread Chats"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1699
+#: crates/piopio/src/window.rs:1706
 msgid "No Pinned Chats"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1700
+#: crates/piopio/src/window.rs:1707
 msgid "No Chats"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1837
+#: crates/piopio/src/window.rs:1845
 msgid "Draft:"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1896
+#: crates/piopio/src/window.rs:1904
 msgid "Message deleted"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1913
+#: crates/piopio/src/window.rs:1921
 msgid "Image"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1919
+#: crates/piopio/src/window.rs:1927
 msgid "Audio"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1921
+#: crates/piopio/src/window.rs:1929
 msgid "File"
 msgstr ""
 
-#: crates/piopio/src/window.rs:1933
+#: crates/piopio/src/window.rs:1941
 msgid "Me: {message}"
 msgstr ""
