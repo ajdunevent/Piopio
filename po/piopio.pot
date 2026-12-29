@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Piopio\n"
 "Report-Msgid-Bugs-To: https://dev.dunevent.net/aj/Piopio/issues\n"
-"POT-Creation-Date: 2026-12-29 13:52-0600\n"
+"POT-Creation-Date: 2026-12-29 14:28-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -262,11 +262,11 @@ msgstr ""
 msgid "unknown device"
 msgstr ""
 
-#: crates/piopio-daemon/src/rich.rs:134 crates/piopio/src/chat.rs:5004
+#: crates/piopio-daemon/src/rich.rs:134 crates/piopio/src/chat.rs:5016
 msgid "Spoiler"
 msgstr ""
 
-#: crates/piopio-daemon/src/rich.rs:137 crates/piopio/src/chat.rs:5006
+#: crates/piopio-daemon/src/rich.rs:137 crates/piopio/src/chat.rs:5018
 msgid "Spoiler: {subject}"
 msgstr ""
 
@@ -619,7 +619,7 @@ msgid "Starting…"
 msgstr ""
 
 #: crates/piopio/src/capture.rs:1679 crates/piopio/src/chat.rs:1620
-#: crates/piopio/src/chat.rs:4427 crates/piopio/src/chat.rs:4475
+#: crates/piopio/src/chat.rs:4439 crates/piopio/src/chat.rs:4487
 #: crates/piopio/src/details.rs:503 crates/piopio/src/dialogs.rs:654
 #: crates/piopio/src/dialogs.rs:708 crates/piopio/src/dialogs.rs:813
 #: crates/piopio/src/encryption.rs:417 crates/piopio/src/members.rs:367
@@ -786,8 +786,8 @@ msgid ""
 "Its history is deleted from this computer. It comes back if they write again."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:1621 crates/piopio/src/chat.rs:4428
-#: crates/piopio/src/chat.rs:4476
+#: crates/piopio/src/chat.rs:1621 crates/piopio/src/chat.rs:4440
+#: crates/piopio/src/chat.rs:4488
 msgid "_Delete"
 msgstr ""
 
@@ -891,12 +891,12 @@ msgstr ""
 msgid "Hidden Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3367 crates/piopio/src/chat.rs:4989
+#: crates/piopio/src/chat.rs:3367 crates/piopio/src/chat.rs:5001
 msgid "Click to show"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:3600 crates/piopio/src/chat.rs:4800
-#: crates/piopio/src/chat.rs:4847
+#: crates/piopio/src/chat.rs:3600 crates/piopio/src/chat.rs:4812
+#: crates/piopio/src/chat.rs:4859
 msgid "Not sent: {error}"
 msgstr ""
 
@@ -948,7 +948,7 @@ msgstr ""
 msgid "Select"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4078 crates/piopio/src/chat.rs:4304
+#: crates/piopio/src/chat.rs:4078 crates/piopio/src/chat.rs:4316
 msgid "Select Text"
 msgstr ""
 
@@ -1004,132 +1004,132 @@ msgstr ""
 msgid "Editing message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4290
+#: crates/piopio/src/chat.rs:4302
 msgid "Copy Selected Text"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4294
+#: crates/piopio/src/chat.rs:4306
 msgid "Quote Selected Text"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4409
+#: crates/piopio/src/chat.rs:4421
 msgid "Reaction not sent: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4421 crates/piopio/src/chat.rs:4466
+#: crates/piopio/src/chat.rs:4433 crates/piopio/src/chat.rs:4478
 msgid "Delete for Everyone?"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4423
+#: crates/piopio/src/chat.rs:4435
 msgid ""
 "The message is removed here and for everyone whose app supports it. Others "
 "may already have read it."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4442 crates/piopio/src/chat.rs:4489
+#: crates/piopio/src/chat.rs:4454 crates/piopio/src/chat.rs:4501
 msgid "Not deleted: {error}"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4469
+#: crates/piopio/src/chat.rs:4481
 msgid ""
 "As a moderator, you remove this message from {name} for everyone in the "
 "group chat."
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4891 crates/piopio/src/window.rs:1953
+#: crates/piopio/src/chat.rs:4903 crates/piopio/src/window.rs:1953
 msgid "Location"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4900 crates/piopio/src/location.rs:202
+#: crates/piopio/src/chat.rs:4912 crates/piopio/src/location.rs:202
 msgid "Within {metres} m"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4920
+#: crates/piopio/src/chat.rs:4932
 msgid "Open in Maps"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4933
+#: crates/piopio/src/chat.rs:4945
 msgid "Copy Coordinates"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5016
+#: crates/piopio/src/chat.rs:5028
 msgid "Choose _File…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5017
+#: crates/piopio/src/chat.rs:5029
 msgid "_Emoji…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5020
+#: crates/piopio/src/chat.rs:5032
 msgid "_New Line"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5028
+#: crates/piopio/src/chat.rs:5040
 msgid "Fo_rmatting"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5029
+#: crates/piopio/src/chat.rs:5041
 msgid "Send as _Spoiler"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5031
+#: crates/piopio/src/chat.rs:5043
 msgid "Take _Photo…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5034
+#: crates/piopio/src/chat.rs:5046
 msgid "Record _Audio…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5037
+#: crates/piopio/src/chat.rs:5049
 msgid "Record _Video…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5039
+#: crates/piopio/src/chat.rs:5051
 msgid "_Location…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5084
+#: crates/piopio/src/chat.rs:5096
 msgid "Show Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5085
+#: crates/piopio/src/chat.rs:5097
 msgid "Hide Video"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5086
+#: crates/piopio/src/chat.rs:5098
 msgid "Show Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5087
+#: crates/piopio/src/chat.rs:5099
 msgid "Hide Image"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5154 crates/piopio/src/typing.rs:171
+#: crates/piopio/src/chat.rs:5166 crates/piopio/src/typing.rs:171
 #: crates/piopio/src/window.rs:1372
 msgid "Typing…"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5277
+#: crates/piopio/src/chat.rs:5289
 msgid "Message"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5549
+#: crates/piopio/src/chat.rs:5561
 msgid "Sending"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5550
+#: crates/piopio/src/chat.rs:5562
 msgid "Sent to the server"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5551
+#: crates/piopio/src/chat.rs:5563
 msgid "Delivered"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5552
+#: crates/piopio/src/chat.rs:5564
 msgid "Read"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:5553
+#: crates/piopio/src/chat.rs:5565
 msgid "Not sent"
 msgstr ""
 

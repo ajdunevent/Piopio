@@ -4279,12 +4279,24 @@ impl ChatPage {
             .right_margin(12)
             .css_classes(["select-text"])
             .build();
+        const MOST: i32 = 480;
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(480)
+            .max_content_height(MOST)
             .child(&view)
             .build();
+        // A text view only knows how tall it is once its lines are laid
+        // out, after it's asked: until then it would say a line or so, and
+        // a short message would scroll. As tall as its text, up to MOST.
+        {
+            let s = scrolled.clone();
+            scrolled.vadjustment().connect_upper_notify(move |adj| {
+                let tall = (adj.upper().ceil() as i32).min(MOST);
+                if s.min_content_height() != tall {
+                    s.set_min_content_height(tall);
+                }
+            });
+        }
         let copy = gtk::Button::builder()
             .icon_name("edit-copy-symbolic")
             .tooltip_text(gettext("Copy Selected Text"))
