@@ -1904,6 +1904,8 @@ fn preview(m: &Dict, room: bool) -> String {
         format!("<i>{}</i>", esc(&gettext("Message deleted")))
     } else if text(m, "encryption") == "omemo-failed" {
         format!("<i>{}</i>", esc(&gettext("Encrypted message")))
+    } else if let Some(hint) = m.get("spoiler").and_then(|v| <&str>::try_from(v).ok()) {
+        format!("<i>{}</i>", esc(&crate::chat::spoiler_line(hint)))
     } else if is_file {
         let mime = text(m, "file-mime");
         let name = text(m, "file-name");

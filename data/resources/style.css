@@ -115,9 +115,9 @@ button.reaction:checked { background-color: mix(@window_bg_color, @window_fg_col
 }
 .composer-box textview, .composer-box textview > text { background: none; }
 .composer-button, .composer button.send { min-width: 36px; min-height: 36px; padding: 0; }
-/* Still a full-height target, but with no room to spare beside the text. */
-.composer menubutton.add-button { min-width: 0; }
-.composer menubutton.add-button > button { min-width: 28px; }
+/* The text starts close to the +, tucked into the button's spare room. */
+.composer .composer-box:dir(ltr) { margin-left: -4px; }
+.composer .composer-box:dir(rtl) { margin-right: -4px; }
 /* The lock: quiet when encrypted. Unencrypted, its "!" takes the theme's warning color. */
 .composer .encryption.on { color: alpha(currentColor, 0.45); }
 .encryption-menu button label { font-weight: normal; }
@@ -247,4 +247,21 @@ button.tray-remove { min-width: 24px; min-height: 24px; padding: 0; }
   background-color: @accent_bg_color; color: @accent_fg_color;
   border-radius: 999px; padding: 1px 6px; font-size: smaller; font-weight: bold;
   min-width: 6px;
+}
+/* A spoiler, hidden until opened: a quiet panel in the bubble. */
+.bubble button.spoiler-cover {
+  background-color: alpha(currentColor, 0.1);
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin: 2px 0;
+}
+.bubble button.spoiler-cover:hover { background-color: alpha(currentColor, 0.15); }
+.bubble button.spoiler-cover:active { background-color: alpha(currentColor, 0.2); }
+/* What a spoiler is about: smaller than the box below it. */
+entry.spoiler-subject {
+  border-radius: 999px;
+  min-height: 28px;
+  font-size: 0.9em;
+  padding-left: 12px;
+  padding-right: 12px;
 }

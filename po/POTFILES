@@ -7,6 +7,7 @@ crates/piopio-daemon/src/jingle.rs
 crates/piopio-daemon/src/messages.rs
 crates/piopio-daemon/src/notify.rs
 crates/piopio-daemon/src/omemo.rs
+crates/piopio-daemon/src/rich.rs
 crates/piopio-daemon/src/rooms.rs
 crates/piopio-daemon/src/roster.rs
 crates/piopio/src/animation.rs
@@ -19,6 +20,7 @@ crates/piopio/src/chat.rs
 crates/piopio/src/details.rs
 crates/piopio/src/dialogs.rs
 crates/piopio/src/encryption.rs
+crates/piopio/src/format.rs
 crates/piopio/src/location.rs
 crates/piopio/src/main.rs
 crates/piopio/src/members.rs

@@ -7,7 +7,7 @@
 //! last message sent.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -159,6 +159,14 @@ pub struct ChatPage {
     mode_bar: gtk::Box,
     mode_label: gtk::Label,
     mode: RefCell<Mode>,
+    /// Whether the next message goes as a spoiler (XEP-0382), from the
+    /// + menu; a line above the box says so.
+    spoiler: gtk::gio::SimpleAction,
+    /// What a spoiler is about, if the writer says.
+    spoiler_subject: gtk::Entry,
+    /// What adds a file or sends something else, which a spoiler can't
+    /// carry.
+    file_actions: RefCell<Vec<gtk::gio::SimpleAction>>,
     /// The draft as last kept by the daemon, and the pending save while
     /// typing; while restoring it, typing isn't announced.
     draft: RefCell<String>,
@@ -169,6 +177,8 @@ pub struct ChatPage {
     /// Names over replies' quotes, by the address they stand for, to
     /// follow the contact's name.
     reply_names: RefCell<Vec<(glib::WeakRef<gtk::Label>, String)>>,
+    /// Spoilers opened here, by message id: they stay open when redrawn.
+    opened: RefCell<HashSet<String>>,
     /// Each message's "replied to" badge, shown when a reply to it is in
     /// the loaded history; and those replies, oldest first.
     reply_badges: RefCell<HashMap<String, gtk::Button>>,
@@ -343,6 +353,59 @@ impl ChatPage {
             .build();
         mode_bar.append(&mode_label);
         mode_bar.append(&mode_cancel);
+        let spoiler = gtk::gio::SimpleAction::new_stateful("spoiler", None, &false.to_variant());
+        let spoiler_line = gtk::Box::builder()
+            .spacing(6)
+            .margin_start(12)
+            .margin_end(6)
+            .margin_top(4)
+            .css_classes(["composer-mode"])
+            .build();
+        spoiler_line.append(
+            &gtk::Label::builder()
+                .label(gettext("Sending as a spoiler, hidden until opened"))
+                .hexpand(true)
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(["caption"])
+                .build(),
+        );
+        let spoiler_cancel = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(gettext("Don’t Send as a Spoiler"))
+            .css_classes(["flat", "circular"])
+            .build();
+        spoiler_line.append(&spoiler_cancel);
+        let spoiler_subject = gtk::Entry::builder()
+            .placeholder_text(gettext("Optional spoiler subject"))
+            .margin_start(8)
+            .margin_end(8)
+            .margin_top(4)
+            .css_classes(["spoiler-subject"])
+            .build();
+        let spoiler_bar = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .visible(false)
+            .build();
+        spoiler_bar.append(&spoiler_line);
+        spoiler_bar.append(&spoiler_subject);
+        {
+            let spoiler = spoiler.clone();
+            spoiler_cancel.connect_clicked(move |_| spoiler.change_state(&false.to_variant()));
+        }
+        {
+            let (bar, subject) = (spoiler_bar.clone(), spoiler_subject.clone());
+            spoiler.connect_change_state(move |a, state| {
+                if let Some(state) = state {
+                    a.set_state(state);
+                    let on = state.get::<bool>().unwrap_or(false);
+                    bar.set_visible(on);
+                    if !on {
+                        subject.set_text("");
+                    }
+                }
+            });
+        }
 
         let entry = Composer::new();
         // One rounded box: Share on the left, then the text, the lock (and
@@ -411,6 +474,7 @@ impl ChatPage {
             .orientation(gtk::Orientation::Vertical)
             .build();
         composer.append(&mode_bar);
+        composer.append(&spoiler_bar);
         composer.append(&tray.note);
         composer.append(&row);
         composer.append(&tray.compress);
@@ -634,6 +698,9 @@ impl ChatPage {
             arrived: Cell::new(0),
             entry: entry.clone(),
             mode_bar,
+            spoiler,
+            spoiler_subject,
+            file_actions: RefCell::default(),
             mode_label,
             mode: RefCell::default(),
             draft: RefCell::default(),
@@ -641,6 +708,7 @@ impl ChatPage {
             restoring: Cell::new(false),
             rows: RefCell::default(),
             reply_names: RefCell::default(),
+            opened: RefCell::default(),
             reply_badges: RefCell::default(),
             replies: RefCell::default(),
             oldest: RefCell::default(),
@@ -704,6 +772,7 @@ impl ChatPage {
         tray.connect_changed(move || {
             if let Some(this) = weak.upgrade() {
                 this.update_send();
+                this.update_spoiler();
             }
         });
         // What waited with the draft, once it's known whose chat this is.
@@ -1967,7 +2036,9 @@ impl ChatPage {
             self.title.title.label().to_string()
         };
         let name = text(m, "file-name");
-        let body = if name.is_empty() {
+        let body = if let Some(hint) = m.get("spoiler").and_then(|v| <&str>::try_from(v).ok()) {
+            spoiler_line(hint)
+        } else if name.is_empty() {
             text(m, "body")
         } else {
             name
@@ -2727,6 +2798,22 @@ impl ChatPage {
             bubble.append(&quote);
         }
 
+        // A spoiler: what it says (and any file) behind a cover until
+        // opened.
+        let spoiler = m
+            .get("spoiler")
+            .and_then(|v| <&str>::try_from(v).ok())
+            .filter(|_| !retracted && !undecryptable)
+            .map(str::to_owned);
+        let outer = bubble.clone();
+        let bubble = if spoiler.is_some() {
+            gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(2)
+                .build()
+        } else {
+            outer.clone()
+        };
         let (body_text, dimmed) = if retracted {
             (gettext("This message was deleted"), true)
         } else if undecryptable {
@@ -2788,6 +2875,57 @@ impl ChatPage {
                 });
             }
         }
+        // Opened and closed by the eye across from the time, as a picture
+        // is, or by clicking the cover.
+        let spoiler_toggle = spoiler.as_ref().map(|hint| {
+            let cover = spoiler_cover(hint);
+            let toggle = gtk::Button::builder()
+                .valign(gtk::Align::Center)
+                .css_classes(["flat", "circular", "picture-toggle"])
+                .build();
+            let set_open: Rc<dyn Fn(bool)> = {
+                let (weak, id) = (Rc::downgrade(self), id.clone());
+                let (cover, content, toggle) = (cover.clone(), bubble.clone(), toggle.clone());
+                Rc::new(move |open: bool| {
+                    cover.set_visible(!open);
+                    content.set_visible(open);
+                    let label = if open {
+                        gettext("Hide Spoiler")
+                    } else {
+                        gettext("Show Spoiler")
+                    };
+                    toggle.set_icon_name(if open {
+                        "view-conceal-symbolic"
+                    } else {
+                        "view-reveal-symbolic"
+                    });
+                    toggle.set_tooltip_text(Some(&label));
+                    toggle.update_property(&[gtk::accessible::Property::Label(&label)]);
+                    if let Some(this) = weak.upgrade() {
+                        let mut opened = this.opened.borrow_mut();
+                        if open {
+                            opened.insert(id.clone());
+                        } else {
+                            opened.remove(&id);
+                        }
+                    }
+                })
+            };
+            let open = self.opened.borrow().contains(&id);
+            set_open(open);
+            {
+                let set_open = set_open.clone();
+                cover.connect_clicked(move |_| set_open(true));
+            }
+            {
+                let content = bubble.clone();
+                toggle.connect_clicked(move |_| set_open(!content.is_visible()));
+            }
+            outer.append(&cover);
+            outer.append(&bubble);
+            toggle
+        });
+        let bubble = outer;
         // In a group chat, a message naming us stands out.
         if self.is_room.get() && !outgoing && !dimmed && self.mentions_us(m, &body_text) {
             bubble.add_css_class("mention");
@@ -2908,7 +3046,17 @@ impl ChatPage {
         // time: no menu, and the same for touch and mouse.
         let picture =
             has_file && !text(m, "file-thumbnail").is_empty() && !text(m, "file-path").is_empty();
-        if picture {
+        if let Some(toggle) = spoiler_toggle {
+            let footer = gtk::CenterBox::new();
+            if outgoing {
+                footer.set_start_widget(Some(&toggle));
+                footer.set_end_widget(Some(&meta));
+            } else {
+                footer.set_start_widget(Some(&meta));
+                footer.set_end_widget(Some(&toggle));
+            }
+            bubble.append(&footer);
+        } else if picture {
             let hidden = self.picture_hidden(m);
             let kind = shown_kind(m);
             let (icon, label) = if hidden {
@@ -3254,7 +3402,48 @@ impl ChatPage {
         add("video", |this| this.capture(Some(capture::Mode::Video)));
         add("audio", |this| this.capture(None));
         add("location", |this| this.share_location());
+        *self.file_actions.borrow_mut() = ["file", "photo", "video", "audio", "location"]
+            .into_iter()
+            .filter_map(|n| group.lookup_action(n)?.downcast().ok())
+            .collect();
         add("emoji", |this| this.show_panel());
+        for (name, _, kind) in crate::format::all() {
+            let action = gtk::gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(this) = weak.upgrade() {
+                    this.format(kind);
+                }
+            });
+            group.add_action(&action);
+        }
+        // On and off, and back to writing once the menu has closed.
+        let weak = Rc::downgrade(self);
+        self.spoiler.connect_activate(move |action, _| {
+            let on = action.state().and_then(|s| s.get::<bool>()) == Some(true);
+            action.change_state(&(!on).to_variant());
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.entry.grab_focus();
+                }
+            });
+        });
+        let weak = Rc::downgrade(self);
+        self.spoiler.connect_state_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.update_spoiler();
+            }
+        });
+        // Its subject, then on to what it says.
+        let weak = Rc::downgrade(self);
+        self.spoiler_subject.connect_activate(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.entry.grab_focus();
+            }
+        });
+        group.add_action(&self.spoiler);
+        self.update_spoiler();
         self.page.insert_action_group("attach", Some(&group));
         // Where what's added goes; a phone's keyboard takes the panel's
         // place.
@@ -3282,6 +3471,35 @@ impl ChatPage {
 
     /// All emoji, over the box; one chosen goes in where the cursor is, or
     /// at the end if it was never put in the box.
+    /// Whether the next message goes as a spoiler.
+    fn spoiler_on(&self) -> bool {
+        self.spoiler.state().and_then(|s| s.get::<bool>()) == Some(true)
+    }
+
+    /// A spoiler or files, not both: a spoiler can't carry a file, and
+    /// only new messages become spoilers.
+    fn update_spoiler(&self) {
+        let editing = matches!(*self.mode.borrow(), Mode::Edit(_));
+        self.spoiler.set_enabled(!editing && self.tray.is_empty());
+        let on = self.spoiler_on();
+        for action in self.file_actions.borrow().iter() {
+            action.set_enabled(!on);
+        }
+    }
+
+    /// Formats what's selected in the box, or makes a place to write in,
+    /// and goes on there: once the menu has closed, which gives the focus
+    /// back to the +.
+    fn format(self: &Rc<Self>, kind: crate::format::Kind) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.entry.format(kind);
+                this.entry.grab_focus();
+            }
+        });
+    }
+
     fn show_panel(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.panel.open(move |emoji| {
@@ -3403,6 +3621,12 @@ impl ChatPage {
         if matches!(*self.mode.borrow(), Mode::Edit(_)) {
             files.iter().for_each(attach::Outgoing::discard);
             self.tray.toast(&gettext("Files can’t be added to an edit"));
+            return;
+        }
+        if self.spoiler_on() {
+            files.iter().for_each(attach::Outgoing::discard);
+            self.tray
+                .toast(&gettext("Files can’t be sent as a spoiler"));
             return;
         }
         self.tray.add(files);
@@ -3969,7 +4193,10 @@ impl ChatPage {
             }
             Mode::Reply(id) => {
                 let Some(m) = message(id) else { return };
-                let first = text(&m, "body").lines().next().unwrap_or("").to_owned();
+                let first = match m.get("spoiler").and_then(|v| <&str>::try_from(v).ok()) {
+                    Some(hint) => spoiler_line(hint),
+                    None => text(&m, "body").lines().next().unwrap_or("").to_owned(),
+                };
                 self.mode_label.set_label(&fill(
                     &gettext("Replying to “{message}”"),
                     &[("message", &first)],
@@ -3987,7 +4214,14 @@ impl ChatPage {
         let editing = matches!(mode, Mode::Edit(_));
         self.tray.set_hidden(editing);
         self.attach.set_sensitive(!editing);
+        // A correction keeps what the message was; only new ones can be
+        // made spoilers.
+        let editing = matches!(mode, Mode::Edit(_));
+        if editing {
+            self.spoiler.change_state(&false.to_variant());
+        }
         *self.mode.borrow_mut() = mode;
+        self.update_spoiler();
         self.update_send();
         self.entry.grab_focus();
     }
@@ -4413,6 +4647,9 @@ impl ChatPage {
             .into_iter()
             .filter(|nick| crate::styling::contains_word(&body, nick))
             .collect();
+        let spoiler =
+            (!editing && self.spoiler_on()).then(|| self.spoiler_subject.text().trim().to_owned());
+        self.spoiler.change_state(&false.to_variant());
         self.entry.set_text("");
         // Sent: no longer a draft.
         self.save_draft();
@@ -4456,12 +4693,18 @@ impl ChatPage {
                         if !mentions.is_empty() {
                             options.insert("mentions", Value::from(mentions));
                         }
+                        if let Some(subject) = &spoiler {
+                            options.insert("spoiler", Value::from(subject.as_str()));
+                        }
                         proxy.send(&text, options).await.map(|_| ())
                     }
                     Mode::New => {
                         let mut options = HashMap::new();
                         if !mentions.is_empty() {
                             options.insert("mentions", Value::from(mentions));
+                        }
+                        if let Some(subject) = &spoiler {
+                            options.insert("spoiler", Value::from(subject.as_str()));
                         }
                         proxy.send(&text, options).await.map(|_| ())
                     }
@@ -4695,12 +4938,58 @@ fn long_press_on_selection(
     bubble.add_controller(watch);
 }
 
+/// What a spoiler shows until it's opened: that it is one, what it's
+/// about if it says, and that it opens.
+fn spoiler_cover(hint: &str) -> gtk::Button {
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .build();
+    content.append(
+        &gtk::Label::builder()
+            .label(spoiler_line(hint))
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .css_classes(["heading"])
+            .build(),
+    );
+    content.append(
+        &gtk::Label::builder()
+            .label(gettext("Click to show"))
+            .xalign(0.0)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+    );
+    gtk::Button::builder()
+        .child(&content)
+        .halign(gtk::Align::Start)
+        .css_classes(["spoiler-cover"])
+        .build()
+}
+
+/// What a spoiler says in place of what it says.
+pub fn spoiler_line(hint: &str) -> String {
+    if hint.trim().is_empty() {
+        gettext("Spoiler")
+    } else {
+        fill(&gettext("Spoiler: {subject}"), &[("subject", hint.trim())])
+    }
+}
+
 /// The share menu: a file always, a photo and video with a camera, audio
 /// with a microphone, and where you are.
 fn fill_attach_menu(menu: &gtk::gio::Menu, camera: bool, microphone: bool) {
     menu.remove_all();
     menu.append(Some(&gettext("Choose _File…")), Some("attach.file"));
     menu.append(Some(&gettext("_Emoji…")), Some("attach.emoji"));
+    let kinds = gtk::gio::Menu::new();
+    for (action, label, _) in crate::format::all() {
+        // Shown as written: an underscore here is no mnemonic.
+        let label = label.replace('_', "__");
+        kinds.append(Some(&label), Some(&format!("attach.{action}")));
+    }
+    menu.append_submenu(Some(&gettext("Fo_rmatting")), &kinds);
+    menu.append(Some(&gettext("Send as _Spoiler")), Some("attach.spoiler"));
     if camera {
         menu.append(Some(&gettext("Take _Photo…")), Some("attach.photo"));
     }
@@ -4979,6 +5268,19 @@ impl Composer {
             let this = this.clone();
             glib::idle_add_local_once(move || this.fit());
         });
+        // While the text fits there is nothing to scroll, but the text
+        // view still scrolls to the cursor when a line is added, before the
+        // box has grown to take it, and stays there once it has: the first
+        // line slides out of sight and a gap opens below the last.
+        let scroller = composer.scroller.clone();
+        let adj = composer.scroller.vadjustment();
+        let settle = move |adj: &gtk::Adjustment| {
+            if scroller.vscrollbar_policy() == gtk::PolicyType::External && adj.value() != 0.0 {
+                adj.set_value(0.0);
+            }
+        };
+        adj.connect_value_changed(settle.clone());
+        adj.connect_changed(settle);
         composer.fit();
         // Once it shows, with a width to break lines at: a long draft put
         // back before then gets its scrollbar.
@@ -5050,6 +5352,29 @@ impl Composer {
 
     fn grab_focus(&self) {
         self.view.grab_focus();
+    }
+
+    /// Formats what's selected, or makes a place to write in.
+    fn format(&self, kind: crate::format::Kind) {
+        let buffer = self.view.buffer();
+        let (from, to) = match buffer.selection_bounds() {
+            Some((a, b)) => (a.offset(), b.offset()),
+            None => {
+                let at = buffer.iter_at_mark(&buffer.get_insert()).offset();
+                (at, at)
+            }
+        };
+        let count = |n: i32| usize::try_from(n).unwrap_or(0);
+        let change = crate::format::change(&self.text(), count(from), count(to), kind);
+        let iter = |at: usize| buffer.iter_at_offset(i32::try_from(at).unwrap_or(i32::MAX));
+        // Undone all at once.
+        buffer.begin_user_action();
+        let (mut from, mut to) = (iter(change.part.0), iter(change.part.1));
+        buffer.delete(&mut from, &mut to);
+        buffer.insert(&mut from, &change.text);
+        buffer.end_user_action();
+        buffer.select_range(&iter(change.select.1), &iter(change.select.0));
+        self.view.scroll_mark_onscreen(&buffer.get_insert());
     }
 
     fn clipboard(&self) -> gdk::Clipboard {

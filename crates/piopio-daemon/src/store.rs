@@ -234,6 +234,11 @@ const SCHEMA: &[&str] = &[
     r#"
     ALTER TABLE messages ADD COLUMN mentioned TEXT NOT NULL DEFAULT '';
     "#,
+    // Version 18: a message marked as a spoiler (XEP-0382), with what it
+    // says it's about ("" if nothing); NULL for the rest.
+    r#"
+    ALTER TABLE messages ADD COLUMN spoiler TEXT;
+    "#,
 ];
 
 /// How many replaced sessions are kept per device.
@@ -322,6 +327,9 @@ pub struct MessageRow {
     /// or "" when it doesn't say (then its words tell). Ours: the nicknames
     /// it says, as a JSON list.
     pub mentioned: String,
+    /// Marked as a spoiler (XEP-0382), with what it's about ("" when it
+    /// doesn't say).
+    pub spoiler: Option<String>,
     /// Reactions (XEP-0444): each sender's emojis.
     pub reactions: Vec<(String, Vec<String>)>,
     /// The file the message shares, if any.
@@ -365,6 +373,8 @@ pub struct NewMessage {
     pub reply_preview: String,
     /// See MessageRow::mentioned.
     pub mentioned: String,
+    /// See MessageRow::spoiler.
+    pub spoiler: Option<String>,
 }
 
 #[derive(Clone)]
@@ -766,8 +776,8 @@ impl Store {
             let inserted = db.execute(
                 "INSERT OR IGNORE INTO messages
                  (conversation_id, origin_id, server_id, outgoing, sender, body, timestamp, state,
-                  encryption, reply_to, reply_to_sender, reply_preview, mentioned)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                  encryption, reply_to, reply_to_sender, reply_preview, mentioned, spoiler)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     conversation,
                     m.origin_id,
@@ -781,7 +791,8 @@ impl Store {
                     m.reply_to,
                     m.reply_to_sender,
                     m.reply_preview,
-                    m.mentioned
+                    m.mentioned,
+                    m.spoiler
                 ],
             )?;
             if inserted == 0 {
@@ -811,6 +822,7 @@ impl Store {
                 reply_to_sender: m.reply_to_sender,
                 reply_preview: m.reply_preview,
                 mentioned: m.mentioned,
+                spoiler: m.spoiler,
                 reactions: vec![],
                 attachment: None,
             }))
@@ -1757,7 +1769,7 @@ fn rank(state: &str) -> u8 {
 const CONVERSATION_COLUMNS: &str = "id, account_id, peer, kind, pinned, muted, unread, last_activity, encryption_wanted, \
      send_chat_states, send_receipts, notification_sound, override_quiet, draft";
 const MESSAGE_COLUMNS: &str = "id, origin_id, server_id, outgoing, sender, body, timestamp, state, \
-     encryption, edited, retracted, reply_to, reply_to_sender, reply_preview, mentioned";
+     encryption, edited, retracted, reply_to, reply_to_sender, reply_preview, mentioned, spoiler";
 
 fn attachment_of(db: &Connection, message: i64) -> rusqlite::Result<Option<AttachmentRow>> {
     db.prepare_cached(
@@ -1827,6 +1839,7 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         reply_to_sender: r.get(12)?,
         reply_preview: r.get(13)?,
         mentioned: r.get(14)?,
+        spoiler: r.get(15)?,
         reactions: vec![],
         attachment: None,
     })

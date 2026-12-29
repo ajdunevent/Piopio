@@ -61,6 +61,17 @@
   </screenshots>
 
   <releases>
+    <release version="0.5.1" date="2026-12-28">
+      <description>
+        <p>Spoilers, and help with formatting.</p>
+        <ul>
+          <li>Messages can be sent as spoilers, with an optional subject, and spoilers others send stay hidden until opened</li>
+          <li>The + menu has a Formatting menu for bold, italics, strikethrough, code, and quotes</li>
+          <li>The message box no longer leaves a gap under its text as it grows</li>
+          <li>The + in the message box is round again</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-28">
       <description>
         <p>Group chats show more of who is there and what they are doing.</p>

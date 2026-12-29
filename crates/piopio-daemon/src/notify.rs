@@ -226,6 +226,8 @@ async fn info(session: &Session, conversation: &OwnedObjectPath) -> Option<Info>
 fn describe(row: &MessageRow) -> String {
     if row.encryption == "omemo-failed" {
         gettext("Encrypted message")
+    } else if let Some(hint) = &row.spoiler {
+        crate::rich::spoiler_line(hint)
     } else if crate::files::is_file_link(&row.body) || row.attachment.is_some() {
         gettext("Sent a file")
     } else {

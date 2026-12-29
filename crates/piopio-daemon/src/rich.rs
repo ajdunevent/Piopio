@@ -120,6 +120,48 @@ pub fn strip_fallback(message: &Message, ns: &str, body: &str) -> (String, Strin
     (kept, removed)
 }
 
+/// A short preview of a stored message, for quotes: a spoiler stays hidden.
+pub fn preview_of(row: &MessageRow) -> String {
+    match &row.spoiler {
+        Some(hint) => spoiler_line(hint),
+        None => preview(&row.body),
+    }
+}
+
+/// What a spoiler shows in place of what it says.
+pub fn spoiler_line(hint: &str) -> String {
+    if hint.trim().is_empty() {
+        crate::i18n::gettext("Spoiler")
+    } else {
+        crate::i18n::fill(
+            &crate::i18n::gettext("Spoiler: {subject}"),
+            &[("subject", hint.trim())],
+        )
+    }
+}
+
+pub const SPOILER: &str = "urn:xmpp:spoiler:0";
+
+/// Whether a message is marked as a spoiler (XEP-0382), and what it says
+/// it's about.
+pub fn spoiler(message: &Message) -> Option<String> {
+    message
+        .payloads
+        .iter()
+        .find(|p| p.is("spoiler", SPOILER))
+        .map(|p| p.text().split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Marks a message as a spoiler (XEP-0382), saying what it's about if
+/// `hint` isn't empty.
+pub fn spoiler_element(hint: &str) -> Element {
+    let mut element = Element::builder("spoiler", SPOILER);
+    if !hint.trim().is_empty() {
+        element = element.append(hint.trim());
+    }
+    element.build()
+}
+
 /// A short preview of a message, for quotes.
 pub fn preview(body: &str) -> String {
     let text: String = body
@@ -366,7 +408,10 @@ pub async fn correct(
         .await
         .is_ok()
     {
-        let preview = preview(&body);
+        let preview = match &target.spoiler {
+            Some(hint) => spoiler_line(hint),
+            None => preview(&body),
+        };
         let changes = HashMap::from([("body", Value::from(body)), ("edited", Value::from(true))]);
         emit_changed(session, conversation, target.id, changes).await;
         // Replies to it show what it says now.
@@ -564,6 +609,17 @@ mod tests {
                 .get_child("moderate", MODERATE_0)
                 .is_some_and(|m| m.has_child("retract", RETRACT_0))
         );
+    }
+
+    #[test]
+    fn spoilers_both_ways() {
+        let mut message = Message::new(None);
+        assert_eq!(spoiler(&message), None);
+        message.payloads.push(spoiler_element("  "));
+        assert_eq!(spoiler(&message), Some(String::new()));
+        message.payloads.clear();
+        message.payloads.push(spoiler_element(" The \n ending "));
+        assert_eq!(spoiler(&message), Some("The ending".to_owned()));
     }
 
     #[test]

@@ -873,7 +873,7 @@ async fn handle(
     let (reply_to, reply_to_sender, reply_preview) = match (reply, conversation) {
         (Some((id, to)), Some(conversation)) => {
             let preview = match session.store.find_message(conversation, id.clone()).await {
-                Ok(Some(row)) if !row.retracted => rich::preview(&row.body),
+                Ok(Some(row)) if !row.retracted => rich::preview_of(&row),
                 _ => rich::unquote(&quote),
             };
             (id, to, preview)
@@ -898,6 +898,7 @@ async fn handle(
         },
         encryption,
         mentioned: String::new(),
+        spoiler: rich::spoiler(&message),
     };
     let counts_as_unread = !outgoing && source != (Source::Archive { first_sync: true });
     let stored = store_message(session, &peer, new, counts_as_unread).await;
@@ -1276,7 +1277,7 @@ async fn handle_room(
     let (reply_to, reply_to_sender, reply_preview) = match reply {
         Some((id, to)) => {
             let preview = match session.store.find_message(conversation, id.clone()).await {
-                Ok(Some(row)) if !row.retracted => rich::preview(&row.body),
+                Ok(Some(row)) if !row.retracted => rich::preview_of(&row),
                 _ => rich::unquote(&quote),
             };
             (id, to, preview)
@@ -1314,6 +1315,7 @@ async fn handle_room(
         reply_to_sender,
         reply_preview,
         mentioned,
+        spoiler: rich::spoiler(&message),
     };
     let first_sync = source == (Source::Archive { first_sync: true });
     let stored = store_message(session, &room, new, !outgoing && !first_sync).await;
@@ -1939,6 +1941,9 @@ pub fn message_dict(m: &MessageRow) -> HashMap<String, OwnedValue> {
     );
     map.insert("reply-preview".into(), str_value(m.reply_preview.clone()));
     map.insert("reactions".into(), rich::reactions_owned(&m.reactions));
+    if let Some(hint) = &m.spoiler {
+        map.insert("spoiler".into(), str_value(hint.clone()));
+    }
     if let Some(a) = &m.attachment {
         crate::files::dict_entries(a, &mut map);
     }
@@ -2492,7 +2497,9 @@ impl ConversationObject {
 
     /// Sends a message. Returns its id right away; its state follows as
     /// MessageChanged signals (pending → sent → received → displayed).
-    /// Options: "reply-to" (s), the id of the message this one answers.
+    /// Options: "reply-to" (s), the id of the message this one answers;
+    /// "mentions" (as), the nicknames a group message names; "spoiler" (s),
+    /// hidden until opened, with what it's about (or "").
     async fn send(
         &mut self,
         #[zbus(header)] header: zbus::message::Header<'_>,
@@ -2541,7 +2548,7 @@ impl ConversationObject {
         if let Some(target) = &reply_to {
             new.reply_to = self.reference(target);
             new.reply_to_sender = target.sender.clone();
-            new.reply_preview = rich::preview(&target.body);
+            new.reply_preview = rich::preview_of(target);
             let (elements, quoted) =
                 rich::reply_elements(&new.reply_to, &target.sender, &new.reply_preview, body);
             extra = elements;
@@ -2560,6 +2567,13 @@ impl ConversationObject {
             extra.extend(rich::mention_elements(&wire_body, &self.row.peer, &nicks));
             // Kept with ours: whom it says it mentions, to show.
             new.mentioned = serde_json::to_string(&nicks).unwrap_or_default();
+        }
+        // Hidden until opened, for apps that read that (XEP-0382).
+        if let Some(hint) = options.get("spoiler") {
+            let hint = <&str>::try_from(hint)
+                .map_err(|_| zbus::fdo::Error::InvalidArgs(gettext("spoiler is a string")))?;
+            extra.push(rich::spoiler_element(hint));
+            new.spoiler = Some(hint.trim().to_owned());
         }
         let row = self
             .session
@@ -2894,6 +2908,10 @@ impl ConversationObject {
         }
         let mut wire_body = body.to_owned();
         let mut extra = vec![rich::replace(&target.origin_id)];
+        // Still a spoiler, for apps that take the correction as it comes.
+        if let Some(hint) = &target.spoiler {
+            extra.push(rich::spoiler_element(hint));
+        }
         if !target.reply_to.is_empty() {
             let (elements, quoted) = rich::reply_elements(
                 &target.reply_to,

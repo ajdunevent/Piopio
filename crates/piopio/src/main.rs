@@ -15,6 +15,7 @@ mod complete;
 mod details;
 mod dialogs;
 mod encryption;
+mod format;
 #[path = "../../piopio-daemon/src/i18n.rs"]
 mod i18n;
 mod location;
