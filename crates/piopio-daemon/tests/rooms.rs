@@ -8,7 +8,7 @@ mod common;
 
 use std::collections::HashMap;
 
-use common::{TestDaemon, test_server, text, wait_for};
+use common::{TestDaemon, test_server, text, wait_for, wait_until_connected};
 use zbus::proxy::CacheProperties;
 
 async fn room(
@@ -99,6 +99,47 @@ async fn group_chat() {
         o.iter().any(|o| text(o, "nick") == "frank").then_some(())
     })
     .await;
+
+    // Frank has read up to Erin's message, and Erin sees it (XEP-0333).
+    frank_chat.mark_read().await.unwrap();
+    let read = wait_for(20, "Frank's read marker", || async {
+        erin_room
+            .readers()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|(_, name, _, _)| name == "frank")
+    })
+    .await;
+    assert_eq!(read.0, "frank@localhost");
+    let erins = erin_chat.get_messages("", 10).await.unwrap();
+    let before = erins
+        .iter()
+        .find(|m| text(m, "body") == "Before Frank arrives")
+        .unwrap();
+    assert_eq!(read.2, text(before, "id"));
+
+    // A message saying whom it mentions (XEP-0372), and one only naming.
+    erin_chat
+        .send(
+            "frank, lunch?",
+            HashMap::from([("mentions", zbus::zvariant::Value::from(vec!["frank"]))]),
+        )
+        .await
+        .unwrap();
+    erin_chat.send("Ask frank", HashMap::new()).await.unwrap();
+    let said = wait_for(20, "Frank to get both", || async {
+        let m = frank_chat.get_messages("", 20).await.unwrap();
+        let said = m
+            .iter()
+            .find(|m| text(m, "body") == "frank, lunch?")
+            .cloned()?;
+        let named = m.iter().find(|m| text(m, "body") == "Ask frank").cloned()?;
+        Some((said, named))
+    })
+    .await;
+    assert_eq!(text(&said.0, "mentioned"), "us");
+    assert_eq!(text(&said.1, "mentioned"), "");
 
     // Live messages, a reaction and a correction.
     frank_chat.send("Hi Erin!", HashMap::new()).await.unwrap();
@@ -398,9 +439,22 @@ async fn members_and_moderation() {
         .join_room(jid, "Pia", HashMap::new())
         .await
         .unwrap();
+    let pia_conversation = pia.conversation(pia_path.clone()).await;
     let pia_room = room(&pia, pia_path).await;
     wait_joined(&pia_room).await;
     assert_eq!(pia_room.affiliation().await.unwrap(), "member");
+
+    // Typing shows to the others, and stops.
+    pia_conversation.set_chat_state("composing").await.unwrap();
+    wait_for(20, "Pia typing", || async {
+        (oli_room.typing().await.unwrap() == ["Pia"]).then_some(())
+    })
+    .await;
+    pia_conversation.set_chat_state("active").await.unwrap();
+    wait_for(20, "Pia not typing", || async {
+        oli_room.typing().await.unwrap().is_empty().then_some(())
+    })
+    .await;
     assert!(
         pia_room
             .set_affiliation("oli@localhost", "outcast")
@@ -467,4 +521,52 @@ async fn members_and_moderation() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn removal_is_remembered() {
+    if test_server().is_none() {
+        eprintln!("PIOPIO_TEST_SERVER not set; skipping");
+        return;
+    }
+    let jid = "porch@conference.localhost";
+    let quinn = TestDaemon::start().await.unwrap();
+    let rae = TestDaemon::start().await.unwrap();
+    let (_, quinn_account) = quinn.add_local("quinn").await;
+    let (_, rae_account) = rae.add_local("rae").await;
+    let quinn_path = quinn_account
+        .join_room(jid, "Quinn", HashMap::new())
+        .await
+        .unwrap();
+    let quinn_room = room(&quinn, quinn_path).await;
+    wait_joined(&quinn_room).await;
+    let rae_path = rae_account
+        .join_room(jid, "Rae", HashMap::new())
+        .await
+        .unwrap();
+    let rae_room = room(&rae, rae_path.clone()).await;
+    wait_joined(&rae_room).await;
+
+    quinn_room.kick("Rae").await.unwrap();
+    wait_for(20, "Rae to be out", || async {
+        (rae_room.state().await.unwrap() == "error").then_some(())
+    })
+    .await;
+
+    // After a restart, still out, and why.
+    let data = rae.data.clone();
+    rae.daemon().await.quit().await.unwrap();
+    drop(rae_room);
+    drop(rae);
+    let rae = TestDaemon::start_with(data).await.unwrap();
+    let accounts = rae.daemon().await.list_accounts().await.unwrap();
+    wait_until_connected(&rae.account(accounts[0].clone()).await).await;
+    let rae_room = room(&rae, rae_path).await;
+    assert_eq!(rae_room.state().await.unwrap(), "error");
+    assert_eq!(rae_room.removed().await.unwrap(), "kicked");
+
+    // Joining again forgets it.
+    rae_room.join("", "").await.unwrap();
+    wait_joined(&rae_room).await;
+    assert_eq!(rae_room.removed().await.unwrap(), "");
 }

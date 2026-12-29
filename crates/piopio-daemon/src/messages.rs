@@ -128,6 +128,7 @@ impl Conversations {
             title,
             peer_state: String::new(),
             our_state: String::new(),
+            read_marker: String::new(),
         };
         session.bus.object_server().at(&path, object).await?;
         // Nobody else knows it yet, so this finds it at once.
@@ -209,6 +210,16 @@ impl Conversations {
                 let _ = object.title_changed(iface.signal_emitter()).await;
             }
         });
+    }
+
+    /// The connection dropped: no one shows as typing.
+    pub async fn nobody_typing(&self, shared: &Shared) {
+        let peers: Vec<_> = self.by_peer.lock().await.keys().cloned().collect();
+        for peer in peers {
+            if let Ok(jid) = peer.parse::<BareJid>() {
+                self.peer_typing(shared, &jid, "").await;
+            }
+        }
     }
 
     /// The peer started or stopped typing.
@@ -886,6 +897,7 @@ async fn handle(
             state::RECEIVED
         },
         encryption,
+        mentioned: String::new(),
     };
     let counts_as_unread = !outgoing && source != (Source::Archive { first_sync: true });
     let stored = store_message(session, &peer, new, counts_as_unread).await;
@@ -955,6 +967,16 @@ async fn handle_room(
         return;
     }
     let Some(nick) = from.resource().map(|r| r.to_string()) else {
+        // A moderator removed a message (XEP-0425), as the room tells.
+        if let Some(id) = rich::moderation(&message) {
+            if let Ok((conversation, _)) =
+                session.conversations.get_kind(session, &room, "room").await
+                && let Ok(Some(row)) = session.store.find_message(conversation, id).await
+            {
+                rich::moderated(session, conversation, row).await;
+            }
+            return;
+        }
         // Notices from the room itself; 104: its settings changed.
         let changed = message.payloads.iter().any(|p| {
             p.is("x", ns::MUC_USER)
@@ -969,6 +991,37 @@ async fn handle_room(
     };
     let sender = from.to_string();
     let outgoing = nick == our_nick;
+    // Typing (XEP-0085), only as it happens.
+    if let Ok(Some(chat_state)) = message.extract_payload::<ChatState>()
+        && source == Source::Live
+        && delay.is_none()
+        && !outgoing
+    {
+        let composing = chat_state == ChatState::Composing;
+        crate::rooms::typing(session, room.as_str(), &nick, composing).await;
+    }
+    // Someone writing: their picture, if not yet.
+    if !outgoing && !message.bodies.is_empty() {
+        crate::avatars::appeared(session, room.as_str(), &nick).await;
+    }
+    // How far they've read (XEP-0333).
+    if let Ok(Some(displayed)) = message.extract_payload::<Displayed>()
+        && !outgoing
+    {
+        let at = delay
+            .as_ref()
+            .map_or_else(now_ms, |d| d.stamp.0.timestamp_millis());
+        let occupant_id = crate::rooms::occupant_id(&message.payloads);
+        crate::rooms::read_marker(
+            session,
+            room.as_str(),
+            &nick,
+            occupant_id,
+            displayed.id.0,
+            at,
+        )
+        .await;
+    }
     let Ok((conversation, _)) = session.conversations.get_kind(session, &room, "room").await else {
         return;
     };
@@ -997,7 +1050,8 @@ async fn handle_room(
             // Our own message, reflected by the room: it got there.
             mark(session, &room, origin, state::RECEIVED).await;
         }
-        // Ours, or seen before: decrypting again would only fail.
+        // Ours, or seen before: decrypting again would only fail. Its
+        // archive id may be new, though (read markers refer to it).
         if let Some(origin) = &origin
             && session
                 .store
@@ -1005,6 +1059,23 @@ async fn handle_room(
                 .await
                 .unwrap_or(false)
         {
+            let server_id = archive_id.clone().or_else(|| {
+                message
+                    .payloads
+                    .iter()
+                    .filter_map(|p| StanzaId::try_from(p.clone()).ok())
+                    .find(|s| s.by.to_bare() == room && s.by.resource().is_none())
+                    .map(|s| s.id)
+            });
+            if let Some(id) = server_id {
+                let new = NewMessage {
+                    origin_id: origin.clone(),
+                    server_id: Some(id),
+                    outgoing,
+                    ..Default::default()
+                };
+                let _ = session.store.insert_message(conversation, new).await;
+            }
             return;
         }
         // Who really sent it: from the occupant list, or by whose device
@@ -1212,7 +1283,24 @@ async fn handle_room(
         }
         None => Default::default(),
     };
-    let mentions_us = !outgoing && body.to_lowercase().contains(&our_nick.to_lowercase());
+    // Whom it mentions, as it says (XEP-0372), or by its words: our
+    // nickname as a whole word.
+    let said = rich::mentions(&message);
+    let mentioned = if said.is_empty() {
+        String::new()
+    } else if said
+        .iter()
+        .any(|m| *m == format!("{room}/{our_nick}") || *m == session.jid.as_str())
+    {
+        "us".to_owned()
+    } else {
+        "others".to_owned()
+    };
+    let mentions_us = !outgoing
+        && match mentioned.as_str() {
+            "" => rich::names(&body, &our_nick),
+            them => them == "us",
+        };
     let new = NewMessage {
         origin_id,
         server_id: server_id.clone(),
@@ -1225,6 +1313,7 @@ async fn handle_room(
         reply_to,
         reply_to_sender,
         reply_preview,
+        mentioned,
     };
     let first_sync = source == (Source::Archive { first_sync: true });
     let stored = store_message(session, &room, new, !outgoing && !first_sync).await;
@@ -1696,6 +1785,11 @@ async fn deliver(
     } else {
         Vec::new()
     };
+    // Someone just made a member may have devices we haven't heard of
+    // yet: known before encrypting, or they couldn't read it.
+    for member in members.iter().filter(|m| **m != session.jid) {
+        crate::omemo::ensure_devices(session, member).await;
+    }
     let v2 = wanted
         && if group {
             crate::omemo::use_v2_group(session, &members).await
@@ -1816,6 +1910,16 @@ pub fn message_dict(m: &MessageRow) -> HashMap<String, OwnedValue> {
     let mut map = HashMap::new();
     map.insert("id".into(), str_value(m.id.to_string()));
     map.insert("origin-id".into(), str_value(m.origin_id.clone()));
+    if m.outgoing {
+        // Ours: whom it says it mentions.
+        let said: Vec<String> = serde_json::from_str(&m.mentioned).unwrap_or_default();
+        map.insert(
+            "mentions".into(),
+            OwnedValue::try_from(Value::from(said)).unwrap_or_else(|_| OwnedValue::from(0u8)),
+        );
+    } else {
+        map.insert("mentioned".into(), str_value(m.mentioned.clone()));
+    }
     map.insert(
         "server-id".into(),
         str_value(m.server_id.clone().unwrap_or_default()),
@@ -1882,6 +1986,8 @@ pub struct ConversationObject {
     peer_state: String,
     /// The state we last told the peer.
     our_state: String,
+    /// The last message we told a group chat we'd read up to.
+    read_marker: String,
 }
 
 impl ConversationObject {
@@ -1920,6 +2026,39 @@ impl ConversationObject {
             "off" => false,
             _ => self.session.send_chat_states.load(Ordering::SeqCst),
         }
+    }
+
+    /// Tells a group chat we've read up to its newest message from someone
+    /// else (XEP-0333), by the id the room gave it, if receipts are on.
+    async fn room_read_marker(&mut self, room: BareJid) {
+        if !self.sends_receipts() || !self.session.is_online() {
+            return;
+        }
+        let joined = self
+            .session
+            .rooms
+            .get(room.as_str())
+            .await
+            .is_some_and(|l| l.state == "joined");
+        if !joined {
+            return;
+        }
+        let newest = self
+            .session
+            .store
+            .messages(self.row.id, 0, 50)
+            .await
+            .ok()
+            .and_then(|ms| ms.into_iter().rev().find(|m| !m.outgoing));
+        let Some(m) = newest else { return };
+        let id = m.server_id.unwrap_or(m.origin_id);
+        if id.is_empty() || id == self.read_marker {
+            return;
+        }
+        self.read_marker.clone_from(&id);
+        let marker = Message::new_with_type(MessageType::Groupchat, Some(Jid::from(room)))
+            .with_payload(Displayed { id: Id(id) });
+        self.session.send(marker).await;
     }
 
     /// Whether this conversation tells the peer we've read their messages.
@@ -2080,20 +2219,27 @@ impl ConversationObject {
                 ));
             }
         };
-        if self.is_room()
-            || self.our_state == state
-            || !self.session.is_online()
-            || !self.sends_chat_states()
-        {
+        if self.our_state == state || !self.session.is_online() || !self.sends_chat_states() {
             return Ok(());
         }
-        // Only tell contacts who share presence with us that we're typing.
-        if !self.shares_presence().await {
+        if self.is_room() {
+            // Only in a room we're in.
+            let joined = self
+                .session
+                .rooms
+                .get(&self.row.peer)
+                .await
+                .is_some_and(|l| l.state == "joined");
+            if !joined {
+                return Ok(());
+            }
+        } else if !self.shares_presence().await {
+            // Only tell contacts who share presence with us that we're typing.
             return Ok(());
         }
         self.our_state = state.to_owned();
         let peer = self.valid_peer()?;
-        let mut message = Message::new_with_type(MessageType::Chat, Some(Jid::from(peer)))
+        let mut message = Message::new_with_type(self.message_type(), Some(Jid::from(peer)))
             .with_payload(chat_state);
         message
             .payloads
@@ -2400,6 +2546,20 @@ impl ConversationObject {
                 rich::reply_elements(&new.reply_to, &target.sender, &new.reply_preview, body);
             extra = elements;
             wire_body = quoted;
+        }
+        // Whom it mentions, for apps that read that (XEP-0372).
+        if self.is_room()
+            && let Some(nicks) = options.get("mentions")
+        {
+            let nicks = <Vec<String>>::try_from(
+                nicks
+                    .try_clone()
+                    .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
+            )
+            .map_err(|_| zbus::fdo::Error::InvalidArgs(gettext("mentions are nicknames")))?;
+            extra.extend(rich::mention_elements(&wire_body, &self.row.peer, &nicks));
+            // Kept with ours: whom it says it mentions, to show.
+            new.mentioned = serde_json::to_string(&nicks).unwrap_or_default();
         }
         let row = self
             .session
@@ -2900,7 +3060,11 @@ impl ConversationObject {
             let (session, peer, room) = (self.session.clone(), peer.clone(), self.is_room());
             tokio::spawn(async move { crate::readsync::publish(&session, &peer, room).await });
         }
-        if self.is_room() || !self.sends_receipts() || !self.shares_presence().await {
+        if self.is_room() {
+            self.room_read_marker(peer).await;
+            return Ok(());
+        }
+        if !self.sends_receipts() || !self.shares_presence().await {
             return Ok(());
         }
         let newest_incoming = self

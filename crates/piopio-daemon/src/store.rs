@@ -212,6 +212,28 @@ const SCHEMA: &[&str] = &[
     r#"
     ALTER TABLE conversations ADD COLUMN draft TEXT NOT NULL DEFAULT '';
     "#,
+    // Version 15: how far each person in a group chat has read (XEP-0333
+    // markers): by real JID where the room shows it, else by nickname.
+    r#"
+    CREATE TABLE room_readers (
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        reader          TEXT NOT NULL,
+        name            TEXT NOT NULL,
+        message_id      INTEGER NOT NULL,
+        at              INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, reader)
+    );
+    "#,
+    // Version 16: why a room put us out (kicked, banned, shutdown or
+    // membership), to say so again after a restart.
+    r#"
+    ALTER TABLE rooms ADD COLUMN removed TEXT NOT NULL DEFAULT '';
+    "#,
+    // Version 17: whom a group message says it mentions (XEP-0372): "us",
+    // "others", or "" when it doesn't say.
+    r#"
+    ALTER TABLE messages ADD COLUMN mentioned TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 /// How many replaced sessions are kept per device.
@@ -296,6 +318,10 @@ pub struct MessageRow {
     pub reply_to_sender: String,
     /// The start of the replied-to message, for showing the quote.
     pub reply_preview: String,
+    /// Whom a group message says it mentions (XEP-0372): "us", "others",
+    /// or "" when it doesn't say (then its words tell). Ours: the nicknames
+    /// it says, as a JSON list.
+    pub mentioned: String,
     /// Reactions (XEP-0444): each sender's emojis.
     pub reactions: Vec<(String, Vec<String>)>,
     /// The file the message shares, if any.
@@ -337,6 +363,8 @@ pub struct NewMessage {
     pub reply_to: String,
     pub reply_to_sender: String,
     pub reply_preview: String,
+    /// See MessageRow::mentioned.
+    pub mentioned: String,
 }
 
 #[derive(Clone)]
@@ -738,8 +766,8 @@ impl Store {
             let inserted = db.execute(
                 "INSERT OR IGNORE INTO messages
                  (conversation_id, origin_id, server_id, outgoing, sender, body, timestamp, state,
-                  encryption, reply_to, reply_to_sender, reply_preview)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                  encryption, reply_to, reply_to_sender, reply_preview, mentioned)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     conversation,
                     m.origin_id,
@@ -752,7 +780,8 @@ impl Store {
                     m.encryption,
                     m.reply_to,
                     m.reply_to_sender,
-                    m.reply_preview
+                    m.reply_preview,
+                    m.mentioned
                 ],
             )?;
             if inserted == 0 {
@@ -781,6 +810,7 @@ impl Store {
                 reply_to: m.reply_to,
                 reply_to_sender: m.reply_to_sender,
                 reply_preview: m.reply_preview,
+                mentioned: m.mentioned,
                 reactions: vec![],
                 attachment: None,
             }))
@@ -952,13 +982,16 @@ pub struct RoomRow {
     pub mam_last_id: Option<String>,
     /// The room's own name, as its owners set it.
     pub room_name: String,
+    /// Why the room put us out, if it did (see Live::removed).
+    pub removed: String,
 }
 
 impl Store {
     pub async fn room(&self, conversation: i64) -> anyhow::Result<Option<RoomRow>> {
         self.with(move |db| {
             db.query_row(
-                "SELECT conversation_id, nick, password, name, autojoin, mam_last_id, room_name
+                "SELECT conversation_id, nick, password, name, autojoin, mam_last_id, room_name,
+                   removed
                  FROM rooms WHERE conversation_id = ?1",
                 [conversation],
                 room_from_row,
@@ -972,12 +1005,12 @@ impl Store {
         self.with(move |db| {
             db.execute(
                 "INSERT INTO rooms (conversation_id, nick, password, name, autojoin, mam_last_id,
-                   room_name)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                   room_name, removed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT (conversation_id) DO UPDATE SET nick = excluded.nick,
                    password = excluded.password, name = excluded.name,
                    autojoin = excluded.autojoin, mam_last_id = excluded.mam_last_id,
-                   room_name = excluded.room_name",
+                   room_name = excluded.room_name, removed = excluded.removed",
                 params![
                     room.conversation_id,
                     room.nick,
@@ -985,7 +1018,8 @@ impl Store {
                     room.name,
                     room.autojoin,
                     room.mam_last_id,
-                    room.room_name
+                    room.room_name,
+                    room.removed
                 ],
             )
             .map(drop)
@@ -1003,6 +1037,7 @@ fn room_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RoomRow> {
         autojoin: r.get(4)?,
         mam_last_id: r.get(5)?,
         room_name: r.get(6)?,
+        removed: r.get(7)?,
     })
 }
 
@@ -1092,6 +1127,53 @@ impl Store {
         .await
     }
 
+    /// `reader` has read a group chat up to the message `message_id`, as
+    /// `name`, at `at` (milliseconds). Never back to an older one. Whether
+    /// that changed anything.
+    pub async fn set_reader(
+        &self,
+        conversation: i64,
+        reader: String,
+        name: String,
+        message_id: i64,
+        at: i64,
+    ) -> anyhow::Result<bool> {
+        self.with(move |db| {
+            db.execute(
+                "INSERT INTO room_readers (conversation_id, reader, name, message_id, at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (conversation_id, reader) DO UPDATE SET name = excluded.name,
+                   message_id = excluded.message_id, at = excluded.at
+                 WHERE excluded.message_id > room_readers.message_id
+                   OR (excluded.message_id = room_readers.message_id
+                       AND excluded.name != room_readers.name)",
+                params![conversation, reader, name, message_id, at],
+            )
+            .map(|n| n > 0)
+        })
+        .await
+    }
+
+    /// How far each person has read a group chat: reader, name, message
+    /// row id and when, first to read first.
+    pub async fn readers(
+        &self,
+        conversation: i64,
+    ) -> anyhow::Result<Vec<(String, String, i64, i64)>> {
+        self.with(move |db| {
+            let mut statement = db.prepare(
+                "SELECT reader, name, message_id, at FROM room_readers
+                 WHERE conversation_id = ?1 ORDER BY at, reader",
+            )?;
+            statement
+                .query_map([conversation], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
+                .collect()
+        })
+        .await
+    }
+
     /// A message of a conversation by its row id.
     pub async fn message_by_id(
         &self,
@@ -1129,6 +1211,22 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
+        })
+        .await
+    }
+
+    /// Every picture known on the account, by JID (or room/nickname): its
+    /// path.
+    pub async fn avatar_paths(
+        &self,
+        account: i64,
+    ) -> anyhow::Result<std::collections::HashMap<String, String>> {
+        self.with(move |db| {
+            let mut statement =
+                db.prepare("SELECT jid, path FROM avatars WHERE account_id = ?1 AND path != ''")?;
+            statement
+                .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
         })
         .await
     }
@@ -1659,7 +1757,7 @@ fn rank(state: &str) -> u8 {
 const CONVERSATION_COLUMNS: &str = "id, account_id, peer, kind, pinned, muted, unread, last_activity, encryption_wanted, \
      send_chat_states, send_receipts, notification_sound, override_quiet, draft";
 const MESSAGE_COLUMNS: &str = "id, origin_id, server_id, outgoing, sender, body, timestamp, state, \
-     encryption, edited, retracted, reply_to, reply_to_sender, reply_preview";
+     encryption, edited, retracted, reply_to, reply_to_sender, reply_preview, mentioned";
 
 fn attachment_of(db: &Connection, message: i64) -> rusqlite::Result<Option<AttachmentRow>> {
     db.prepare_cached(
@@ -1728,6 +1826,7 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         reply_to: r.get(11)?,
         reply_to_sender: r.get(12)?,
         reply_preview: r.get(13)?,
+        mentioned: r.get(14)?,
         reactions: vec![],
         attachment: None,
     })

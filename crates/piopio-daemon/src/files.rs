@@ -545,7 +545,7 @@ async fn store_file(
 }
 
 fn make_thumbnail(data: &[u8], to: &Path) -> anyhow::Result<()> {
-    let image = decode_upright(data)?;
+    let image = decode_upright(data, PICTURE_BUDGET)?;
     let small = image.thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
     small.save_with_format(to, image::ImageFormat::Png)?;
     Ok(())
@@ -707,13 +707,26 @@ pub(crate) fn video_thumbnail(video: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The most memory a picture may take once decoded: a 128-megapixel photo.
+/// A small file can claim to be far larger than it is; such a one is
+/// refused before anything is set aside for it.
+pub const PICTURE_BUDGET: u64 = 512 * 1024 * 1024;
+
 /// Decodes a picture the right way up: phones save photos as the sensor
-/// sees them and say in their EXIF how to turn them.
-pub(crate) fn decode_upright(data: &[u8]) -> image::ImageResult<image::DynamicImage> {
+/// sees them and say in their EXIF how to turn them. Refused if it would
+/// take more than `budget` bytes.
+pub(crate) fn decode_upright(data: &[u8], budget: u64) -> image::ImageResult<image::DynamicImage> {
     use image::ImageDecoder;
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(data))
-        .with_guessed_format()?
-        .into_decoder()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(budget);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    if decoder.total_bytes() > budget {
+        return Err(image::ImageError::Limits(
+            image::error::LimitError::from_kind(image::error::LimitErrorKind::InsufficientMemory),
+        ));
+    }
     let orientation = decoder.orientation()?;
     let mut image = image::DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -737,7 +750,7 @@ pub fn compress_image(data: &[u8], name: &str) -> Option<(Vec<u8>, String)> {
     if crate::animated::is_animated(std::io::Cursor::new(data)) {
         return None;
     }
-    let mut image = decode_upright(data).ok()?;
+    let mut image = decode_upright(data, PICTURE_BUDGET).ok()?;
     if image.width().max(image.height()) > COMPRESSED_SIDE {
         image = image.resize(
             COMPRESSED_SIDE,
@@ -1127,5 +1140,52 @@ mod video_tests {
         // Not a file that plays: no thumbnail, and no hang.
         std::fs::write(dir.path().join("bad.mp4"), b"nothing").unwrap();
         assert!(video_thumbnail(&dir.path().join("bad.mp4"), &thumb).is_err());
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    /// A PNG that says it's `side` × `side` pixels, though it's tiny.
+    fn claiming(side: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // The header chunk: length, "IHDR", width, height, ..., then its CRC.
+        png[16..20].copy_from_slice(&side.to_be_bytes());
+        png[20..24].copy_from_slice(&side.to_be_bytes());
+        let crc = crc(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        png
+    }
+
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut c = 0xffff_ffffu32;
+        for b in bytes {
+            c ^= u32::from(*b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+
+    #[test]
+    fn a_picture_claiming_too_much_is_refused() {
+        let bomb = claiming(40_000);
+        assert!(bomb.len() < 200, "tiny: {}", bomb.len());
+        assert!(matches!(
+            decode_upright(&bomb, PICTURE_BUDGET),
+            Err(image::ImageError::Limits(_))
+        ));
+        // As it really is, it's fine.
+        let fine = decode_upright(&claiming(4), PICTURE_BUDGET).unwrap();
+        assert_eq!(fine.width(), 4);
     }
 }

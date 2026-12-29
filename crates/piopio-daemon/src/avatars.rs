@@ -26,6 +26,9 @@ const VCARD_UPDATE: &str = "vcard-temp:x:update";
 /// Pictures larger than this are not fetched.
 const MAX_BYTES: usize = 1024 * 1024;
 const SIZE: u32 = 192;
+/// The most memory a picture may take once decoded (see files::PICTURE_BUDGET):
+/// plenty for any real one, before it's made small.
+const BUDGET: u64 = 64 * 1024 * 1024;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -38,7 +41,7 @@ fn dir() -> std::path::PathBuf {
 /// Scales a picture down and saves it as PNG; returns (path, png bytes).
 /// A larger original is kept beside it as `<name>-full.png`, to open.
 fn save_scaled(data: &[u8], name: &str) -> anyhow::Result<(String, Vec<u8>)> {
-    let image = image::load_from_memory(data)?;
+    let image = crate::files::decode_upright(data, BUDGET)?;
     let image = if image.width() > SIZE || image.height() > SIZE {
         std::fs::create_dir_all(dir())?;
         image.save_with_format(
@@ -105,7 +108,7 @@ async fn update(session: &Session, jid: &BareJid, wanted: Option<(String, Option
                     String::new(),
                 )
                 .await;
-            changed(session, jid, "").await;
+            changed(session, jid.as_str(), "").await;
         }
         return;
     };
@@ -131,16 +134,114 @@ async fn update(session: &Session, jid: &BareJid, wanted: Option<(String, Option
         .store
         .set_avatar(session.account_id, jid.to_string(), hash, path.clone())
         .await;
-    changed(session, jid, &path).await;
+    changed(session, jid.as_str(), &path).await;
 }
 
-async fn changed(session: &Shared, jid: &BareJid, path: &str) {
+/// Every picture's path on each account, by JID (or room/nickname), as
+/// last read: group chats ask for them often.
+static PATHS: std::sync::LazyLock<std::sync::Mutex<HashMap<i64, HashMap<String, String>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Every picture's path on the account, by JID (or room/nickname).
+pub async fn paths(session: &Shared) -> HashMap<String, String> {
+    if let Some(known) = PATHS.lock().expect("not poisoned").get(&session.account_id) {
+        return known.clone();
+    }
+    let known = session
+        .store
+        .avatar_paths(session.account_id)
+        .await
+        .unwrap_or_default();
+    PATHS
+        .lock()
+        .expect("not poisoned")
+        .insert(session.account_id, known.clone());
+    known
+}
+
+async fn changed(session: &Shared, jid: &str, path: &str) {
+    PATHS
+        .lock()
+        .expect("not poisoned")
+        .remove(&session.account_id);
     let changes = HashMap::from([("avatar", Value::from(path))]);
-    crate::roster::emit_changes(session, jid.as_str(), changes).await;
-    session
-        .conversations
-        .avatar_changed(session, jid.as_str())
-        .await;
+    crate::roster::emit_changes(session, jid, changes).await;
+    session.conversations.avatar_changed(session, jid).await;
+    crate::rooms::pictures_changed(session, jid).await;
+}
+
+/// How often one person's picture is looked for at most, from a group chat:
+/// someone changing theirs over and over doesn't keep us busy.
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Pictures looked for lately, by account and JID (or room/nickname).
+static LOOKED: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), std::time::Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether `key`'s picture may be looked for now (and if so, it is noted).
+fn may_look(session: &Shared, key: &str) -> bool {
+    let mut looked = LOOKED.lock().expect("not poisoned");
+    let now = std::time::Instant::now();
+    looked.retain(|_, at| now.duration_since(*at) < AGAIN_AFTER);
+    let k = (session.account_id, key.to_owned());
+    if looked.contains_key(&k) {
+        return false;
+    }
+    looked.insert(k, now);
+    true
+}
+
+/// Someone in a group chat showed: wrote, typed or read. Their picture is
+/// fetched then, not for everyone in the room as they come in: by their
+/// real JID where the room shows it (as for anyone), else by their place
+/// in the room (`room/nick`), from the vCard the room passes on (XEP-0153).
+pub async fn appeared(session: &Session, room: &str, nick: &str) {
+    let Some(live) = session.rooms.get(room).await else {
+        return;
+    };
+    if nick == live.nick {
+        return;
+    }
+    let Some(occupant) = live.occupants.get(nick).cloned() else {
+        return;
+    };
+    let key = crate::rooms::picture_key(&live, room, nick, &occupant);
+    let current = session
+        .store
+        .avatar(session.account_id, key.clone())
+        .await
+        .ok()
+        .flatten();
+    let real = occupant.jid.parse::<Jid>().ok().map(|j| j.to_bare());
+    if let Some(real) = real {
+        // Contacts' pictures come as they change; others' are looked for once.
+        if current.is_none() && real != session.jid && may_look(session, &key) {
+            let session = session.clone();
+            tokio::spawn(async move { check(&session, &real).await });
+        }
+        return;
+    }
+    let Some(hash) = occupant.photo else { return };
+    if current.is_some_and(|(h, _)| h == hash) || !may_look(session, &key) {
+        return;
+    }
+    // Asked of them by their place in the room, kept as who they are.
+    let Ok(at) = format!("{room}/{nick}").parse::<Jid>() else {
+        return;
+    };
+    let session = session.clone();
+    tokio::spawn(async move { from_vcard(&session, &at, &key, Some(hash)).await });
+}
+
+/// The vCard picture hash a presence carries (XEP-0153), if any.
+pub fn photo_hash(presence: &tokio_xmpp::parsers::presence::Presence) -> Option<String> {
+    presence
+        .payloads
+        .iter()
+        .find(|p| p.is("x", VCARD_UPDATE))
+        .and_then(|x| x.get_child("photo", VCARD_UPDATE))
+        .map(|p| p.text().trim().to_lowercase())
+        .filter(|h| !h.is_empty())
 }
 
 /// Fetches `jid`'s picture if we have none yet (for people whose PEP
@@ -212,7 +313,7 @@ async fn check(session: &Session, jid: &BareJid) {
                 });
             update(session, jid, wanted).await;
         }
-        None => from_vcard(session, jid, None).await,
+        None => from_vcard(session, &Jid::from(jid.clone()), jid.as_str(), None).await,
     }
 }
 
@@ -223,14 +324,7 @@ pub fn presence(session: &Session, presence: &tokio_xmpp::parsers::presence::Pre
     let Some(from) = presence.from.as_ref() else {
         return;
     };
-    let Some(hash) = presence
-        .payloads
-        .iter()
-        .find(|p| p.is("x", VCARD_UPDATE))
-        .and_then(|x| x.get_child("photo", VCARD_UPDATE))
-        .map(|p| p.text().trim().to_lowercase())
-        .filter(|h| !h.is_empty())
-    else {
+    let Some(hash) = photo_hash(presence) else {
         return;
     };
     let jid = from.to_bare();
@@ -256,14 +350,16 @@ pub fn presence(session: &Session, presence: &tokio_xmpp::parsers::presence::Pre
         {
             return;
         }
-        from_vcard(&session, &jid, Some(hash)).await;
+        from_vcard(&session, &Jid::from(jid.clone()), jid.as_str(), Some(hash)).await;
     });
 }
 
-/// Takes the picture from `jid`'s vCard (XEP-0054), if it has one.
-async fn from_vcard(session: &Session, jid: &BareJid, expected: Option<String>) {
+/// Takes the picture from `jid`'s vCard (XEP-0054), if it has one: a
+/// person's, or someone's in a group chat by their place there.
+/// It is kept by `key`.
+async fn from_vcard(session: &Session, jid: &Jid, key: &str, expected: Option<String>) {
     let query = Element::builder("vCard", VCARD).build();
-    let to = Some(Jid::from(jid.clone()));
+    let to = Some(jid.clone());
     let reply = match session.iq(crate::pep::get(to, query)).await {
         Ok(Some(reply)) => reply,
         _ => return,
@@ -278,7 +374,7 @@ async fn from_vcard(session: &Session, jid: &BareJid, expected: Option<String>) 
         .filter(|raw| !raw.is_empty() && raw.len() <= MAX_BYTES);
     let current = session
         .store
-        .avatar(session.account_id, jid.to_string())
+        .avatar(session.account_id, key.to_owned())
         .await
         .ok()
         .flatten();
@@ -289,12 +385,12 @@ async fn from_vcard(session: &Session, jid: &BareJid, expected: Option<String>) 
                 .store
                 .set_avatar(
                     session.account_id,
-                    jid.to_string(),
+                    key.to_owned(),
                     String::new(),
                     String::new(),
                 )
                 .await;
-            changed(session, jid, "").await;
+            changed(session, key, "").await;
         }
         return;
     };
@@ -312,9 +408,9 @@ async fn from_vcard(session: &Session, jid: &BareJid, expected: Option<String>) 
     };
     let _ = session
         .store
-        .set_avatar(session.account_id, jid.to_string(), hash, path.clone())
+        .set_avatar(session.account_id, key.to_owned(), hash, path.clone())
         .await;
-    changed(session, jid, &path).await;
+    changed(session, key, &path).await;
 }
 
 pub async fn path_of(session: &Shared, jid: &str) -> String {
@@ -344,7 +440,7 @@ pub async fn set_own(session: &Session, data: Vec<u8>) -> anyhow::Result<()> {
                 String::new(),
             )
             .await;
-        changed(session, &own, "").await;
+        changed(session, own.as_str(), "").await;
         return Ok(());
     }
     let (path, png) = tokio::task::spawn_blocking(move || {
@@ -352,7 +448,7 @@ pub async fn set_own(session: &Session, data: Vec<u8>) -> anyhow::Result<()> {
         save_scaled(&data, &format!("own-{hash}"))
     })
     .await??;
-    let image = image::load_from_memory(&png)?;
+    let image = crate::files::decode_upright(&png, BUDGET)?;
     let hash = hex(&Sha1::digest(&png));
     let payload = Element::builder("data", DATA)
         .append(B64.encode(&png))
@@ -379,6 +475,6 @@ pub async fn set_own(session: &Session, data: Vec<u8>) -> anyhow::Result<()> {
         .store
         .set_avatar(session.account_id, own.to_string(), hash, path.clone())
         .await?;
-    changed(session, &own, &path).await;
+    changed(session, own.as_str(), &path).await;
     Ok(())
 }

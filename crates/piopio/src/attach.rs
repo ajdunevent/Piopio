@@ -185,12 +185,8 @@ fn picture_preview(path: &Path) -> gtk::Picture {
 /// The picture, the right way up and small, as RGBA.
 fn decode_preview(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     use image::ImageDecoder;
-    let mut decoder = image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .into_decoder()
-        .ok()?;
+    let reader = image::ImageReader::open(path).ok()?;
+    let mut decoder = crate::viewer::decoder_within(reader, crate::viewer::BUDGET)?;
     let orientation = decoder.orientation().ok()?;
     let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(orientation);

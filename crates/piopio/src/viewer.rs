@@ -188,6 +188,10 @@ pub struct Actions {
 pub fn texture(path: &Path) -> Option<gdk::Texture> {
     use image::ImageFormat::{Gif, WebP};
     let bytes = std::fs::read(path).ok()?;
+    // Whoever reads it, GTK or this, not if it claims more than BUDGET.
+    if !within_budget(&bytes) {
+        return None;
+    }
     if matches!(image::guess_format(&bytes), Ok(Gif | WebP))
         && let Some(texture) = decode_here(&bytes)
     {
@@ -196,10 +200,49 @@ pub fn texture(path: &Path) -> Option<gdk::Texture> {
     gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
 }
 
+/// Whether a picture fits in BUDGET once decoded, by the size its header
+/// claims: read before anything is set aside for it. Formats this can't
+/// read are left to GTK, which in a Flatpak hands them to a sandboxed
+/// helper with its own limits; the ones GTK reads itself (PNG, JPEG, TIFF)
+/// are all read here.
+fn within_budget(bytes: &[u8]) -> bool {
+    let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()
+    else {
+        return true;
+    };
+    if reader.format().is_none() {
+        return true;
+    }
+    match reader.into_dimensions() {
+        Ok((w, h)) => u64::from(w) * u64::from(h) * 4 <= BUDGET,
+        // A header it can't make sense of: not handed on either.
+        Err(_) => false,
+    }
+}
+
+/// The most memory a picture may take once decoded: a 128-megapixel photo.
+/// A small file can claim to be far larger than it is; such a one is
+/// refused before anything is set aside for it.
+pub const BUDGET: u64 = 512 * 1024 * 1024;
+
+/// A decoder for a picture, if it fits in `budget` once decoded.
+pub fn decoder_within<'a, R: std::io::BufRead + std::io::Seek + 'a>(
+    reader: image::ImageReader<R>,
+    budget: u64,
+) -> Option<impl image::ImageDecoder + 'a> {
+    use image::ImageDecoder;
+    let mut reader = reader.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(budget);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().ok()?;
+    (decoder.total_bytes() <= budget).then_some(decoder)
+}
+
 fn decode_here(bytes: &[u8]) -> Option<gdk::Texture> {
     use image::{DynamicImage, ImageDecoder, ImageReader};
     let reader = ImageReader::new(std::io::Cursor::new(bytes));
-    let mut decoder = reader.with_guessed_format().ok()?.into_decoder().ok()?;
+    let mut decoder = decoder_within(reader, BUDGET)?;
     let turn = decoder.orientation().ok()?;
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(turn);
@@ -337,5 +380,58 @@ mod tests {
         // Further in, and back out again.
         let there = moved(50.0, 30.0, 100.0, 200.0, 400.0);
         assert_eq!(moved(there, 30.0, 100.0, 400.0, 200.0), 50.0);
+    }
+
+    #[test]
+    fn a_picture_claiming_too_much_is_refused() {
+        use image::ImageDecoder;
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let read = |png: &[u8]| {
+            let reader = image::ImageReader::new(std::io::Cursor::new(png.to_vec()));
+            super::decoder_within(reader, super::BUDGET).map(|d| d.dimensions())
+        };
+        assert_eq!(read(&png), Some((4, 4)));
+        // The header says 40,000 × 40,000, its checksum made right again.
+        png[16..20].copy_from_slice(&40_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&40_000u32.to_be_bytes());
+        let mut c = 0xffff_ffffu32;
+        for b in &png[12..29] {
+            c ^= u32::from(*b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        png[29..33].copy_from_slice(&(!c).to_be_bytes());
+        assert_eq!(read(&png), None);
+        // Nor does GTK get it.
+        assert!(!super::within_budget(&png));
+    }
+
+    #[test]
+    fn a_jpeg_claiming_too_much_never_reaches_gtk() {
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([1, 2, 3]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        assert!(super::within_budget(&jpeg));
+        // The frame header: FF C0, length, precision, then height and width.
+        let at = jpeg
+            .windows(2)
+            .position(|w| w == [0xff, 0xc0])
+            .expect("a baseline frame header");
+        jpeg[at + 5..at + 7].copy_from_slice(&20_000u16.to_be_bytes());
+        jpeg[at + 7..at + 9].copy_from_slice(&20_000u16.to_be_bytes());
+        assert!(jpeg.len() < 1000);
+        assert!(!super::within_budget(&jpeg));
     }
 }

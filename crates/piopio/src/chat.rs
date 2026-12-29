@@ -48,7 +48,16 @@ fn place_count(count: &gtk::Label, button: &gtk::Button) {
 /// How many things to do with a message go side by side in its menu.
 const ACTIONS: i32 = 5;
 
-const TYPING_TRANSITION: u32 = 200;
+/// How wide the conversation is with this much room: all of it up to 800
+/// pixels, and in a wider window two thirds of it, in the middle (as Spoon
+/// has it).
+fn content_width(room: i32) -> i32 {
+    const FULL_WIDTH: i32 = 800;
+    room.min((room * 2 / 3).max(FULL_WIDTH))
+}
+
+/// The one typing in a chat with one person, to Typers.
+const PEER: &str = "peer";
 
 /// Three dots bouncing in turn (see style.css): the peer is typing.
 pub fn typing_dots() -> gtk::Box {
@@ -65,33 +74,6 @@ pub fn typing_dots() -> gtk::Box {
         );
     }
     dots
-}
-
-/// The typing dots in an incoming bubble.
-fn typing_bubble() -> gtk::Revealer {
-    let dots = typing_dots();
-    let bubble = gtk::Box::builder()
-        .halign(gtk::Align::Start)
-        .css_classes(["bubble", "incoming", "typing-bubble"])
-        .tooltip_text(gettext("Typing…"))
-        .build();
-    bubble.append(&dots);
-    // Sliding, so its space opens and closes with it; and not even there
-    // once hidden, so it never leaves a gap under the last message.
-    let revealer = gtk::Revealer::builder()
-        .transition_type(gtk::RevealerTransitionType::SlideUp)
-        .transition_duration(TYPING_TRANSITION)
-        .reveal_child(false)
-        .visible(false)
-        .child(&bubble)
-        .css_classes(["message-row"])
-        .build();
-    revealer.connect_child_revealed_notify(|r| {
-        if !r.reveals_child() && !r.is_child_revealed() {
-            r.set_visible(false);
-        }
-    });
-    revealer
 }
 
 /// What the composer is doing besides writing a new message.
@@ -125,14 +107,34 @@ pub struct ChatPage {
     composer: gtk::Widget,
     /// In the box's place once a group chat put us out, saying why.
     removed_bar: gtk::Box,
+    /// Emoji to choose from, over the box.
+    panel: Rc<crate::panel::Panel>,
+    /// Someone has put the cursor in the box (since it was last empty):
+    /// what's added goes there, otherwise at the end.
+    cursor_placed: Cell<bool>,
     removed_label: gtk::Label,
     /// Under that, for someone removed (not banned).
     join_again: gtk::Button,
     /// Put out of the group chat: only what still works is offered.
     out: Cell<bool>,
-    /// The pictures and name beside each message.
-    /// Each message's picture and name, shown only on the first of a run.
-    decorations: RefCell<HashMap<String, gtk::Label>>,
+    /// Each message's name and picture in a group chat, shown only on the
+    /// first of a run.
+    decorations: RefCell<HashMap<String, (gtk::Label, adw::Avatar)>>,
+    /// How far each person has read a group chat (see Room.Readers).
+    readers: RefCell<Vec<(String, String, String, i64)>>,
+    /// Where each message's readers go, down the right side.
+    reader_slots: RefCell<HashMap<String, gtk::Box>>,
+    /// The group chat, and whether we can remove others' messages there.
+    room: RefCell<Option<RoomProxy<'static>>>,
+    can_moderate: Cell<bool>,
+    /// Who is in the group chat now, by nickname, but us.
+    nicks: RefCell<Vec<String>>,
+    /// Offers them after "@".
+    completer: RefCell<Option<Rc<crate::complete::Completer>>>,
+    /// People's pictures in a group chat, by nickname (Room.Pictures),
+    /// and those loaded, by file.
+    pictures: RefCell<HashMap<String, String>>,
+    textures: RefCell<HashMap<String, gdk::Texture>>,
     /// What the peer's apps support; empty while unknown.
     peer_features: RefCell<Vec<String>>,
     /// Files that go with the next message, above the box.
@@ -174,12 +176,24 @@ pub struct ChatPage {
     oldest: RefCell<String>,
     /// Ends "typing" after a pause.
     typing_timer: RefCell<Option<glib::SourceId>>,
-    /// Three bouncing dots at the end of the history while the peer types.
-    typing: gtk::Revealer,
+    /// Three bouncing dots at the end of the history while someone types.
+    typing: crate::typing::TypingRow,
+    /// Who, and who stopped a moment ago.
+    typers: RefCell<crate::typing::Typers>,
+    /// Lets go of those who stopped, unless their message comes first.
+    typing_hold: RefCell<Option<glib::SourceId>>,
     /// Hides the dots if the peer never says they stopped.
     typing_expiry: RefCell<Option<glib::SourceId>>,
-    /// The peer is typing (whether or not the dots are in sight).
+    /// Someone is typing (whether or not the dots are in sight).
     peer_typing: Cell<bool>,
+    /// The next move to the end goes smoothly (a message taking the
+    /// dots' place), and the move doing so.
+    ease_next: Cell<bool>,
+    easing: RefCell<Option<adw::TimedAnimation>>,
+    /// Moves the history down while it eases up (see ease_up): a style for
+    /// this chat's history only.
+    ease_css: gtk::CssProvider,
+    ease_class: String,
     loading: Cell<bool>,
     /// The view is at the end and follows new messages (see stick_to_end).
     stuck: Cell<bool>,
@@ -198,6 +212,15 @@ pub struct ChatPage {
     /// again when the conversation's width changes; and that width.
     thumbs: RefCell<Vec<Thumb>>,
     width: Cell<i32>,
+}
+
+impl Drop for ChatPage {
+    fn drop(&mut self) {
+        // Its style for easing goes with it.
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_remove_provider_for_display(&display, &self.ease_css);
+        }
+    }
 }
 
 impl ChatPage {
@@ -267,13 +290,26 @@ impl ChatPage {
             .css_classes(["chat-history"])
             .build();
         // Always the last child of the history (see append).
-        let typing = typing_bubble();
-        messages.append(&typing);
-        let clamp = adw::Clamp::builder()
+        let typing = crate::typing::TypingRow::new();
+        messages.append(&typing.widget);
+        static CHATS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let ease_class = format!(
+            "history-{}",
+            CHATS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        messages.add_css_class(&ease_class);
+        let ease_css = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(
+            &gdk::Display::default().expect("a display"),
+            &ease_css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+        let history_clamp = adw::Clamp::builder()
             .maximum_size(800)
-            .tightening_threshold(600)
+            .tightening_threshold(800)
             .child(&messages)
             .build();
+        let clamp = history_clamp.clone();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
@@ -341,14 +377,16 @@ impl ChatPage {
         let attach_menu = gtk::gio::Menu::new();
         fill_attach_menu(&attach_menu, false, false);
         let attach = gtk::MenuButton::builder()
-            .icon_name("mail-attachment-symbolic")
-            .tooltip_text(gettext("Share"))
+            .icon_name("list-add-symbolic")
+            .tooltip_text(gettext("Add"))
             .menu_model(&attach_menu)
             .direction(gtk::ArrowType::Up)
             .css_classes(["flat", "circular", "composer-button"])
             .valign(gtk::Align::End)
             .build();
         let line = gtk::Box::builder().spacing(2).build();
+        // The + hugs the text after it.
+        attach.add_css_class("add-button");
         line.append(&attach);
         line.append(&entry.widget);
         line.append(&lock);
@@ -379,8 +417,10 @@ impl ChatPage {
         // The bar spans the conversation; the box in it stays readable.
         let clamp = adw::Clamp::builder()
             .maximum_size(800)
+            .tightening_threshold(800)
             .child(&composer)
             .build();
+        let composer_clamp = clamp.clone();
         let composer = gtk::Box::builder().css_classes(["composer-bar"]).build();
         clamp.set_hexpand(true);
         composer.append(&clamp);
@@ -452,16 +492,15 @@ impl ChatPage {
             .margin_end(12)
             .css_classes(["boxed-list"])
             .build();
+        let results_clamp = adw::Clamp::builder()
+            .maximum_size(800)
+            .tightening_threshold(800)
+            .child(&results)
+            .build();
         let results_scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(
-                &adw::Clamp::builder()
-                    .maximum_size(800)
-                    .tightening_threshold(600)
-                    .child(&results)
-                    .build(),
-            )
+            .child(&results_clamp)
             .build();
         let nothing = adw::StatusPage::builder()
             .icon_name("system-search-symbolic")
@@ -510,7 +549,36 @@ impl ChatPage {
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .build();
+        // Has no height, but tells the width: the conversation, the box and
+        // the panel all take as much of it as Spoon's do.
+        let ruler = gtk::DrawingArea::builder().hexpand(true).build();
+        body.append(&ruler);
         body.append(&content);
+        // Emoji to choose from, over the box.
+        let panel = crate::panel::Panel::new();
+        {
+            let clamps = [
+                history_clamp,
+                composer_clamp,
+                results_clamp,
+                panel.clamp.clone(),
+            ];
+            let clamps = Rc::new(clamps);
+            ruler.connect_resize(move |_, width, _| {
+                let clamps = clamps.clone();
+                // Not while things get their sizes.
+                glib::idle_add_local_once(move || {
+                    let wide = content_width(width);
+                    for clamp in clamps.iter() {
+                        if clamp.maximum_size() != wide {
+                            clamp.set_maximum_size(wide);
+                            clamp.set_tightening_threshold(wide);
+                        }
+                    }
+                });
+            });
+        }
+        body.append(&panel.widget);
         body.append(&composer);
         body.append(&removed_bar);
         view.set_content(Some(&body));
@@ -538,10 +606,20 @@ impl ChatPage {
             blocked_banner: blocked_banner.clone(),
             composer: composer.clone().upcast(),
             removed_bar,
+            panel,
+            cursor_placed: Cell::new(false),
             removed_label,
             join_again,
             out: Cell::new(false),
             decorations: RefCell::default(),
+            readers: RefCell::default(),
+            reader_slots: RefCell::default(),
+            pictures: RefCell::default(),
+            textures: RefCell::default(),
+            nicks: RefCell::default(),
+            completer: RefCell::default(),
+            room: RefCell::default(),
+            can_moderate: Cell::new(false),
             peer_features: RefCell::default(),
             tray: tray.clone(),
             attach: attach.clone(),
@@ -568,8 +646,14 @@ impl ChatPage {
             oldest: RefCell::default(),
             typing_timer: RefCell::default(),
             typing,
+            typers: RefCell::default(),
+            typing_hold: RefCell::default(),
             typing_expiry: RefCell::default(),
             peer_typing: Cell::new(false),
+            ease_next: Cell::new(false),
+            easing: RefCell::default(),
+            ease_css,
+            ease_class,
             loading: Cell::new(false),
             stuck: Cell::new(true),
             following: Cell::new(false),
@@ -914,6 +998,12 @@ impl ChatPage {
         else {
             return;
         };
+        self.follow_room_typing(&room);
+        self.offer_names();
+        self.room.replace(Some(room.clone()));
+        self.follow_moderation(&room);
+        self.follow_pictures(&room);
+        self.follow_readers(&room);
         self.people.set_visible(true);
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -1069,8 +1159,21 @@ impl ChatPage {
                 else {
                     continue;
                 };
+                this.nicks.replace(
+                    occupants
+                        .iter()
+                        .map(|o| text(o, "nick"))
+                        .filter(|n| !n.is_empty() && *n != nick)
+                        .collect(),
+                );
                 if let Ok(room_jid) = this.room_jid() {
-                    *this.me.borrow_mut() = format!("{room_jid}/{nick}");
+                    let me = format!("{room_jid}/{nick}");
+                    // Known only now, or new: messages naming us stand out
+                    // by it.
+                    if *this.me.borrow() != me {
+                        *this.me.borrow_mut() = me;
+                        this.redraw();
+                    }
                 }
                 this.title.set_subtitle(&match now.as_str() {
                     "joined" => subject.lines().next().unwrap_or("").to_owned(),
@@ -1147,11 +1250,15 @@ impl ChatPage {
     fn show_removed(self: &Rc<Self>, why: &str) {
         let out = !why.is_empty();
         if out {
+            self.panel.close();
+        }
+        if out {
             self.removed_label.set_label(&match why {
                 "kicked" => gettext("You were removed from this group chat"),
                 "banned" => gettext("You were banned from this group chat"),
                 "shutdown" => gettext("This group chat was shut down"),
-                _ => gettext("You’re no longer a member of this group chat"),
+                "membership" => gettext("You’re no longer a member of this group chat"),
+                _ => gettext("You’re no longer in this group chat"),
             });
             if self.out.get() != out {
                 self.set_mode(Mode::New);
@@ -1457,11 +1564,9 @@ impl ChatPage {
         ask.present(Some(&window.window));
     }
 
-    /// Tells the peer we're typing, and that we paused after 5 seconds.
+    /// Tells the peer (or the group chat) we're typing, and that we paused
+    /// after 5 seconds.
     fn typed(self: &Rc<Self>, has_text: bool) {
-        if self.is_room.get() {
-            return;
-        }
         if let Some(timer) = self.typing_timer.borrow_mut().take() {
             timer.remove();
         }
@@ -1498,45 +1603,137 @@ impl ChatPage {
         glib::spawn_future_local(async move {
             while let Ok(state) = changes.recv().await {
                 let Some(this) = weak.upgrade() else { break };
-                this.show_typing(state == "composing", true);
+                let typing = if state == "composing" {
+                    vec![PEER.to_owned()]
+                } else {
+                    Vec::new()
+                };
+                this.tell_typing(typing);
             }
         });
     }
 
-    /// Shows or hides the typing dots. Shown, they go after a while even
-    /// if the peer never says they stopped (their app quit, say).
-    fn show_typing(self: &Rc<Self>, on: bool, animate: bool) {
+    /// Follows who is typing in a group chat.
+    fn follow_room_typing(self: &Rc<Self>, room: &RoomProxy<'static>) {
+        let changes = {
+            let room = room.clone();
+            client::forward(move || async move {
+                let now = room.typing().await.unwrap_or_default();
+                let later = room.receive_typing_changed().await;
+                Some(
+                    futures_util::stream::once(async move { now })
+                        .chain(later.filter_map(|c| async move { c.get().await.ok() })),
+                )
+            })
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(typing) = changes.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                this.tell_typing(typing);
+            }
+        });
+    }
+
+    /// Who is typing now, as the daemon says. Those who stopped stay a
+    /// moment, for their message to take their place (see Typers).
+    fn tell_typing(self: &Rc<Self>, typing: Vec<String>) {
         /// How long the dots stay without a word from the peer's app, which
         /// says "paused" after a few seconds without typing.
         const EXPIRY: std::time::Duration = std::time::Duration::from_secs(30);
         if let Some(timer) = self.typing_expiry.borrow_mut().take() {
             timer.remove();
         }
-        self.peer_typing.set(on);
-        self.update_header_typing();
-        if !animate {
-            self.typing.set_transition_duration(0);
-        }
-        if on {
-            self.typing.set_visible(true);
-        }
-        self.typing.set_reveal_child(on);
-        if !on && !animate {
-            self.typing.set_visible(false);
-        }
-        self.typing.set_transition_duration(TYPING_TRANSITION);
-        if on {
-            if self.stuck.get() {
-                self.scroll_to_end();
-            }
+        let anyone = !typing.is_empty();
+        self.typers
+            .borrow_mut()
+            .tell(typing, std::time::Instant::now());
+        self.show_typing(true);
+        if anyone {
             let weak = Rc::downgrade(self);
             let id = glib::timeout_add_local_once(EXPIRY, move || {
                 if let Some(this) = weak.upgrade() {
                     this.typing_expiry.borrow_mut().take();
-                    this.show_typing(false, true);
+                    this.typers.borrow_mut().clear();
+                    this.show_typing(true);
                 }
             });
             *self.typing_expiry.borrow_mut() = Some(id);
+        }
+    }
+
+    /// Shows the dots for those typing, or takes them away: sliding
+    /// (`animate`), or at once when a message takes their place.
+    fn show_typing(self: &Rc<Self>, animate: bool) {
+        let wait = self.typers.borrow_mut().expire(std::time::Instant::now());
+        if let Some(old) = self.typing_hold.borrow_mut().take() {
+            old.remove();
+        }
+        if let Some(wait) = wait {
+            let weak = Rc::downgrade(self);
+            // A little more, to be past it.
+            let wait = wait + std::time::Duration::from_millis(5);
+            let id = glib::timeout_add_local_once(wait, move || {
+                if let Some(this) = weak.upgrade() {
+                    this.typing_hold.borrow_mut().take();
+                    this.show_typing(true);
+                }
+            });
+            *self.typing_hold.borrow_mut() = Some(id);
+        }
+        let ids = self.typers.borrow().ids();
+        self.peer_typing.set(!ids.is_empty());
+        self.update_header_typing();
+        if ids.is_empty() {
+            if animate {
+                self.typing.close();
+            } else {
+                self.typing.give_way();
+            }
+            return;
+        }
+        let was = self.typing.is_shown();
+        let names = if self.is_room.get() { ids } else { Vec::new() };
+        self.typing
+            .show(&names, self.typing_grouped(&names), &|n| self.picture_of(n));
+        if !was && self.stuck.get() {
+            self.scroll_to_end();
+        }
+    }
+
+    /// Whether the dots go on from the last message: one person typing,
+    /// whose message that was, a short while ago.
+    fn typing_grouped(&self, names: &[String]) -> bool {
+        const GAP_MS: i64 = 5 * 60 * 1000;
+        let Some(last) = self.typing.widget.prev_sibling() else {
+            return false;
+        };
+        let rows = self.rows.borrow();
+        let Some((_, m)) = rows.get(last.widget_name().as_str()) else {
+            return false;
+        };
+        if flag(m, "outgoing") || names.len() > 1 {
+            return false;
+        }
+        let by = names.first().is_none_or(|n| self.typer_id(m) == *n);
+        let at = m
+            .get("timestamp")
+            .and_then(|v| i64::try_from(v).ok())
+            .unwrap_or(0);
+        by && glib::DateTime::now_utc().is_ok_and(|now| now.to_unix() * 1000 - at < GAP_MS)
+    }
+
+    /// Who wrote a message, as Typers knows them: the nickname in a group
+    /// chat, the peer in a chat with one person.
+    fn typer_id(&self, m: &Dict) -> String {
+        if self.is_room.get() {
+            let sender = text(m, "sender");
+            sender
+                .split_once('/')
+                .map(|(_, nick)| nick.to_owned())
+                .unwrap_or(sender)
+        } else {
+            PEER.to_owned()
         }
     }
 
@@ -1879,12 +2076,48 @@ impl ChatPage {
         }
         let row = self.row(m);
         self.messages.append(&row);
-        self.messages.reorder_child_after(&self.typing, Some(&row));
-        // Their message takes the dots' place.
-        if !flag(m, "outgoing") && self.typing.reveals_child() {
-            self.show_typing(false, false);
+        self.messages
+            .reorder_child_after(&self.typing.widget, Some(&row));
+        // Their message takes the dots' place, in the same turn: no frame
+        // shows neither.
+        if !flag(m, "outgoing") && self.typers.borrow_mut().wrote(&self.typer_id(m)) {
+            let (bubble, width) = (self.typing.widget.height(), self.typing.widget.width());
+            self.ease_next.set(true);
+            self.show_typing(false);
+            self.regroup();
+            // All of it fits: nothing scrolls, the history just grows
+            // upward. That comes in smoothly too.
+            let adj = self.scroller.vadjustment();
+            let taller = row.measure(gtk::Orientation::Vertical, width).1 - bubble;
+            // (The range is at least a page: the history's own height
+            // tells.)
+            let tall = f64::from(self.messages.height());
+            if taller > 0 && tall + f64::from(taller) <= adj.page_size() {
+                self.ease_next.set(false);
+                self.ease_up(taller);
+            }
+            return;
         }
         self.regroup();
+    }
+
+    /// The history, grown by `by` at the bottom, starts out where it was
+    /// (that much lower, what's new below the edge) and moves up.
+    fn ease_up(self: &Rc<Self>, by: i32) {
+        let class = self.ease_class.clone();
+        let css = self.ease_css.clone();
+        let target = adw::CallbackAnimationTarget::new(move |lag| {
+            let style = format!(".chat-history.{class} {{ margin-bottom: -{lag:.1}px; }}");
+            #[cfg(feature = "gnome-51")]
+            css.load_from_string(&style);
+            #[cfg(not(feature = "gnome-51"))]
+            css.load_from_data(&style);
+        });
+        let easing = adw::TimedAnimation::new(&self.messages, f64::from(by), 0.0, 200, target);
+        easing.play();
+        if let Some(old) = self.easing.replace(Some(easing)) {
+            old.skip();
+        }
     }
 
     /// Shows the picture and name only on the first message of a run: the
@@ -1913,12 +2146,49 @@ impl ChatPage {
 
     /// Whether a group chat message names us: our nickname as a whole word,
     /// in any case.
-    fn mentions_us(&self, body: &str) -> bool {
+    fn mentions_us(&self, m: &Dict, body: &str) -> bool {
+        // As the message says, if it does (XEP-0372).
+        match text(m, "mentioned").as_str() {
+            "us" => return true,
+            "others" => return false,
+            _ => {}
+        }
         let me = self.me.borrow();
         let Some((_, nick)) = me.split_once('/') else {
             return false;
         };
         crate::styling::contains_word(body, nick)
+    }
+
+    /// The names to pick out in a group message: in ours, those it says it
+    /// mentions, or if it says none, those here it names; in theirs, our
+    /// own where it mentions us.
+    fn marked_names(&self, m: &Dict, body: &str) -> Vec<String> {
+        if !self.is_room.get() {
+            return Vec::new();
+        }
+        if flag(m, "outgoing") {
+            let said: Vec<String> = m
+                .get("mentions")
+                .and_then(|v| v.try_clone().ok())
+                .and_then(|v| v.try_into().ok())
+                .unwrap_or_default();
+            if !said.is_empty() {
+                return said;
+            }
+            return self
+                .nicks
+                .borrow()
+                .iter()
+                .filter(|n| crate::styling::contains_word(body, n))
+                .cloned()
+                .collect();
+        }
+        if self.mentions_us(m, body) {
+            vec![self.own_nick()]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Who a reply answers, as the chat names them: gettext("You"), the contact's
@@ -2067,8 +2337,10 @@ impl ChatPage {
             let first = previous
                 .as_ref()
                 .is_none_or(|(s, t)| *s != sender || at - t > GAP_MS);
-            if let Some(label) = decorations.get(id.as_str()) {
+            if let Some((label, picture)) = decorations.get(id.as_str()) {
                 label.set_visible(first);
+                // Its room kept, so the run's bubbles line up.
+                picture.set_opacity(if first { 1.0 } else { 0.0 });
             }
             // Space above a run, none within it. Margins rather than CSS
             // padding: the list doesn't re-measure rows when a class
@@ -2136,14 +2408,13 @@ impl ChatPage {
         self.regroup();
     }
 
-    /// A message with the sender's picture and name beside it: on the left
-    /// for others, on the right for us.
-    /// A message with its menu beside it. Group chats also name the
-    /// sender (on the first message of a run); a chat with one person
-    /// doesn't need to.
+    /// A message with its menu beside it. Group chats also show the
+    /// sender's picture and name (on the first message of a run), and who
+    /// has read up to it; a chat with one person doesn't need to.
     fn message(self: &Rc<Self>, m: &Dict) -> gtk::Widget {
         let outgoing = flag(m, "outgoing");
         let column = self.bubble(m);
+        let mut picture = None;
         if self.is_room.get() && !outgoing {
             let sender = text(m, "sender");
             let nick = sender
@@ -2159,7 +2430,18 @@ impl ChatPage {
             if let Some(column) = column.downcast_ref::<gtk::Box>() {
                 column.prepend(&label);
             }
-            self.decorations.borrow_mut().insert(text(m, "id"), label);
+            let avatar = adw::Avatar::builder()
+                .size(crate::typing::PICTURE)
+                .text(&nick)
+                .show_initials(true)
+                .valign(gtk::Align::Start)
+                .tooltip_text(&nick)
+                .build();
+            avatar.set_custom_image(self.picture_of(&nick).as_ref());
+            self.decorations
+                .borrow_mut()
+                .insert(text(m, "id"), (label, avatar.clone()));
+            picture = Some(avatar);
         }
         let line = gtk::Box::builder()
             .spacing(6)
@@ -2191,10 +2473,205 @@ impl ChatPage {
             line.append(&dots);
             line.append(&column);
         } else {
+            if let Some(picture) = &picture {
+                line.append(picture);
+            }
             line.append(&column);
             line.append(&dots);
         }
-        line.upcast()
+        if !self.is_room.get() {
+            return line.upcast();
+        }
+        // Who has read up to here, down the right side.
+        let id = text(m, "id");
+        let slot = gtk::Box::builder()
+            .width_request(crate::readers::SIZE)
+            .valign(gtk::Align::End)
+            .build();
+        line.set_hexpand(true);
+        let all = gtk::Box::builder().spacing(4).build();
+        all.append(&line);
+        all.append(&slot);
+        self.reader_slots.borrow_mut().insert(id.clone(), slot);
+        self.fill_readers(&id);
+        all.upcast()
+    }
+
+    /// Follows whether we can remove others' messages.
+    fn follow_moderation(self: &Rc<Self>, room: &RoomProxy<'static>) {
+        let changes = {
+            let room = room.clone();
+            client::forward(move || async move {
+                // An older daemon doesn't say.
+                let now = room.can_moderate().await.unwrap_or(false);
+                let later = room.receive_can_moderate_changed().await;
+                Some(
+                    futures_util::stream::once(async move { now })
+                        .chain(later.filter_map(|c| async move { c.get().await.ok() })),
+                )
+            })
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(can) = changes.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                this.can_moderate.set(can);
+            }
+        });
+    }
+
+    /// Offers people's names after "@" in the box: those who wrote last
+    /// first, then everyone else here.
+    fn offer_names(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let people = Box::new(move || {
+            let Some(this) = weak.upgrade() else {
+                return Vec::new();
+            };
+            let me = this.own_nick();
+            let mut names: Vec<String> = Vec::new();
+            let rows = this.rows.borrow();
+            let mut child = this.messages.last_child();
+            while let Some(widget) = child {
+                child = widget.prev_sibling();
+                if let Some((_, m)) = rows.get(widget.widget_name().as_str())
+                    && !flag(m, "outgoing")
+                {
+                    let nick = this.typer_id(m);
+                    if nick != me && !names.contains(&nick) {
+                        names.push(nick);
+                    }
+                }
+                if names.len() >= 50 {
+                    break;
+                }
+            }
+            let mut rest: Vec<String> = this
+                .nicks
+                .borrow()
+                .iter()
+                .filter(|n| !names.contains(n))
+                .cloned()
+                .collect();
+            rest.sort_by_key(|n| n.to_lowercase());
+            names.extend(rest);
+            names
+        });
+        let weak = Rc::downgrade(self);
+        let picture = Box::new(move |nick: &str| weak.upgrade()?.picture_of(nick));
+        let completer = crate::complete::Completer::new(&self.entry.view, people, picture);
+        let c = Rc::downgrade(&completer);
+        *self.entry.intercept.borrow_mut() =
+            Some(Box::new(move |key| c.upgrade().is_some_and(|c| c.key(key))));
+        self.completer.replace(Some(completer));
+    }
+
+    /// Our nickname in this group chat.
+    fn own_nick(&self) -> String {
+        let me = self.me.borrow();
+        me.split_once('/')
+            .map_or_else(String::new, |(_, n)| n.to_owned())
+    }
+
+    /// `nick`'s picture in this group chat, if known.
+    fn picture_of(&self, nick: &str) -> Option<gdk::Texture> {
+        let path = self.pictures.borrow().get(nick).cloned()?;
+        if let Some(t) = self.textures.borrow().get(&path) {
+            return Some(t.clone());
+        }
+        let t = texture(&path)?;
+        self.textures.borrow_mut().insert(path, t.clone());
+        Some(t)
+    }
+
+    /// Follows people's pictures in the group chat, and shows them where
+    /// they already are.
+    fn follow_pictures(self: &Rc<Self>, room: &RoomProxy<'static>) {
+        let changes = {
+            let room = room.clone();
+            client::forward(move || async move {
+                let now = room.pictures().await.unwrap_or_default();
+                let later = room.receive_pictures_changed().await;
+                Some(
+                    futures_util::stream::once(async move { now })
+                        .chain(later.filter_map(|c| async move { c.get().await.ok() })),
+                )
+            })
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(pictures) = changes.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                if *this.pictures.borrow() == pictures {
+                    continue;
+                }
+                this.pictures.replace(pictures);
+                let shown: Vec<adw::Avatar> = this
+                    .decorations
+                    .borrow()
+                    .values()
+                    .map(|(_, a)| a.clone())
+                    .collect();
+                for avatar in shown {
+                    let nick = avatar.text().map(|t| t.to_string()).unwrap_or_default();
+                    avatar.set_custom_image(this.picture_of(&nick).as_ref());
+                }
+                let ids: Vec<String> = this.reader_slots.borrow().keys().cloned().collect();
+                for id in ids {
+                    this.fill_readers(&id);
+                }
+                if this.typing.is_shown() {
+                    this.show_typing(true);
+                }
+            }
+        });
+    }
+
+    /// Follows how far each person has read the group chat.
+    fn follow_readers(self: &Rc<Self>, room: &RoomProxy<'static>) {
+        let changes = {
+            let room = room.clone();
+            client::forward(move || async move {
+                let now = room.readers().await.unwrap_or_default();
+                let later = room.receive_readers_changed().await;
+                Some(
+                    futures_util::stream::once(async move { now })
+                        .chain(later.filter_map(|c| async move { c.get().await.ok() })),
+                )
+            })
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(readers) = changes.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                this.readers.replace(readers);
+                let ids: Vec<String> = this.reader_slots.borrow().keys().cloned().collect();
+                for id in ids {
+                    this.fill_readers(&id);
+                }
+            }
+        });
+    }
+
+    /// Puts the pictures of those who've read up to message `id` (and no
+    /// further) beside it.
+    fn fill_readers(self: &Rc<Self>, id: &str) {
+        let Some(slot) = self.reader_slots.borrow().get(id).cloned() else {
+            return;
+        };
+        while let Some(child) = slot.first_child() {
+            slot.remove(&child);
+        }
+        let people: Vec<(String, i64)> = self
+            .readers
+            .borrow()
+            .iter()
+            .filter(|(_, _, message, _)| message == id)
+            .map(|(_, name, _, at)| (name.clone(), *at))
+            .collect();
+        if !people.is_empty() {
+            slot.append(&crate::readers::stack(&people, &|n| self.picture_of(n)));
+        }
     }
 
     fn bubble(self: &Rc<Self>, m: &Dict) -> gtk::Widget {
@@ -2305,11 +2782,14 @@ impl ChatPage {
                         _ => runs.insert(0, (0, name)),
                     }
                 }
-                quote_tree(&bubble, &runs, 0, &|markup| label(markup, true));
+                let names = self.marked_names(m, &body_text);
+                quote_tree(&bubble, &runs, 0, &|markup| {
+                    crate::marks::marked(&label(markup, true), names.clone(), outgoing)
+                });
             }
         }
         // In a group chat, a message naming us stands out.
-        if self.is_room.get() && !outgoing && !dimmed && self.mentions_us(&body_text) {
+        if self.is_room.get() && !outgoing && !dimmed && self.mentions_us(m, &body_text) {
             bubble.add_css_class("mention");
         }
 
@@ -2774,7 +3254,55 @@ impl ChatPage {
         add("video", |this| this.capture(Some(capture::Mode::Video)));
         add("audio", |this| this.capture(None));
         add("location", |this| this.share_location());
+        add("emoji", |this| this.show_panel());
         self.page.insert_action_group("attach", Some(&group));
+        // Where what's added goes; a phone's keyboard takes the panel's
+        // place.
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(self);
+        focus.connect_enter(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.cursor_placed.set(true);
+                if this.panel.is_open() {
+                    this.panel.close();
+                }
+            }
+        });
+        self.entry.view.add_controller(focus);
+        let weak = Rc::downgrade(self);
+        self.entry.view.buffer().connect_changed(move |b| {
+            if let Some(this) = weak.upgrade()
+                && b.char_count() == 0
+                && !this.entry.view.has_focus()
+            {
+                this.cursor_placed.set(false);
+            }
+        });
+    }
+
+    /// All emoji, over the box; one chosen goes in where the cursor is, or
+    /// at the end if it was never put in the box.
+    fn show_panel(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.panel.open(move |emoji| {
+            if let Some(this) = weak.upgrade() {
+                this.add_text(emoji);
+            }
+        });
+    }
+
+    /// Puts `text` in the box: in place of what's selected, where the cursor
+    /// is, or (if it was never put there) at the end.
+    fn add_text(&self, text: &str) {
+        let buffer = self.entry.view.buffer();
+        if !self.cursor_placed.get() {
+            buffer.place_cursor(&buffer.end_iter());
+            self.cursor_placed.set(true);
+        }
+        buffer.begin_user_action();
+        buffer.delete_selection(true, true);
+        buffer.insert_at_cursor(text);
+        buffer.end_user_action();
     }
 
     /// Finds where you are and sends it as a place.
@@ -2925,23 +3453,72 @@ impl ChatPage {
             let chip = gtk::ToggleButton::builder()
                 .label(format!("{emoji} {count}"))
                 .active(mine)
-                .tooltip_text(if mine {
-                    gettext("Remove your reaction")
-                } else {
-                    gettext("React with this too")
-                })
+                // No tooltip: resting on it lists who reacted (see below).
                 .css_classes(["reaction"])
                 .build();
             let weak = Rc::downgrade(self);
             let id = id.to_owned();
+            let who = {
+                let (weak, id, emoji) = (weak.clone(), id.clone(), emoji.clone());
+                move |anchor: &gtk::Widget| {
+                    let this = weak.upgrade()?;
+                    let people = this.reactors(&id, &emoji);
+                    (!people.is_empty()).then(|| crate::readers::list(anchor, &people))
+                }
+            };
             chip.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.toggle_reaction(&id, &emoji);
                 }
             });
+            // Who reacted so: resting the pointer on it, a long press or a
+            // right click.
+            crate::readers::tell(&chip, who);
             bar.append(&chip);
         }
         bar
+    }
+
+    /// Those who reacted to message `id` with `emoji`, as the chat names
+    /// them, with their pictures where known.
+    fn reactors(&self, id: &str, emoji: &str) -> Vec<(String, i64, Option<gdk::Texture>)> {
+        let rows = self.rows.borrow();
+        let Some((_, m)) = rows.get(id) else {
+            return Vec::new();
+        };
+        let all: HashMap<String, Vec<String>> = m
+            .get("reactions")
+            .and_then(|v| v.try_clone().ok())
+            .and_then(|v| v.try_into().ok())
+            .unwrap_or_default();
+        let me = self.me.borrow().clone();
+        let mut senders: Vec<&String> = all
+            .iter()
+            .filter(|(_, emojis)| emojis.iter().any(|e| e == emoji))
+            .map(|(sender, _)| sender)
+            .collect();
+        senders.sort();
+        senders
+            .into_iter()
+            .map(|sender| {
+                if *sender == me {
+                    (gettext("You"), 0, None)
+                } else if self.is_room.get() {
+                    let nick = sender.split_once('/').map_or(sender.as_str(), |(_, n)| n);
+                    (nick.to_owned(), 0, self.picture_of(nick))
+                } else {
+                    let name = self.title.title.label().to_string();
+                    (
+                        name,
+                        0,
+                        self.title
+                            .avatar
+                            .custom_image()
+                            .and_downcast::<gdk::Texture>(),
+                    )
+                }
+            })
+            .collect()
     }
 
     /// Right-click and long-press open the message's menu: for the text
@@ -3052,7 +3629,7 @@ impl ChatPage {
             });
             emojis.append(&b);
         }
-        // Any other emoji, from GTK's picker.
+        // Any other emoji, from the panel over the box (as in Spoon).
         let more = gtk::Button::builder()
             .icon_name("list-add-symbolic")
             .tooltip_text(gettext("More Reactions"))
@@ -3060,22 +3637,30 @@ impl ChatPage {
             .build();
         {
             let (weak, id, p) = (Rc::downgrade(self), id.to_owned(), popover.clone());
-            more.connect_clicked(move |b| {
-                let chooser = gtk::EmojiChooser::new();
-                chooser.set_parent(b);
-                let (weak, id, p) = (weak.clone(), id.clone(), p.clone());
-                chooser.connect_emoji_picked(move |chooser, emoji| {
-                    chooser.popdown();
-                    p.popdown();
-                    if let Some(this) = weak.upgrade() {
-                        this.toggle_reaction(&id, emoji);
-                    }
+            more.connect_clicked(move |_| {
+                p.popdown();
+                let (weak, id) = (weak.clone(), id.clone());
+                // Once the menu is gone and the focus is back where it was
+                // (the box's focus closes the panel).
+                glib::idle_add_local_once(move || {
+                    let Some(this) = weak.upgrade() else { return };
+                    let (weak, id) = (weak.clone(), id.clone());
+                    this.panel.open(move |emoji| {
+                        if let Some(this) = weak.upgrade() {
+                            this.panel.close();
+                            // Chosen here, it's added, never taken back.
+                            let me = this.me.borrow().clone();
+                            let already = this.rows.borrow().get(&id).is_some_and(|(_, m)| {
+                                reactions(m)
+                                    .get(&me)
+                                    .is_some_and(|r| r.iter().any(|e| e == emoji))
+                            });
+                            if !already {
+                                this.toggle_reaction(&id, emoji);
+                            }
+                        }
+                    });
                 });
-                chooser.connect_closed(|c| {
-                    let c = c.clone();
-                    glib::idle_add_local_once(move || c.unparent());
-                });
-                chooser.popup();
             });
         }
         emojis.append(&more);
@@ -3266,6 +3851,15 @@ impl ChatPage {
                 gettext("Delete"),
                 gettext("Delete for Everyone"),
                 Box::new(move |this| this.confirm_retract(delete_id.clone())),
+            );
+        } else if !outgoing && !out && self.can_moderate.get() {
+            // A moderator's: someone else's, for everyone.
+            let delete_id = id.to_owned();
+            add(
+                "user-trash-symbolic",
+                gettext("Delete"),
+                gettext("Delete for Everyone"),
+                Box::new(move |this| this.confirm_moderate(delete_id.clone())),
             );
         }
         finish(&content);
@@ -3499,6 +4093,53 @@ impl ChatPage {
         ask.present(Some(&window.window));
     }
 
+    /// As a moderator, removes someone else's message for everyone.
+    fn confirm_moderate(self: &Rc<Self>, id: String) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some(room) = self.room.borrow().clone() else {
+            return;
+        };
+        let sender = self
+            .rows
+            .borrow()
+            .get(&id)
+            .map(|(_, m)| self.typer_id(m))
+            .unwrap_or_default();
+        let ask = adw::AlertDialog::new(
+            Some(&gettext("Delete for Everyone?")),
+            Some(&fill(
+                &gettext(
+                    "As a moderator, you remove this message from {name} for everyone in the group chat.",
+                ),
+                &[("name", &sender)],
+            )),
+        );
+        ask.add_responses(&[
+            ("cancel", &gettext("_Cancel")),
+            ("delete", &gettext("_Delete")),
+        ]);
+        ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        let w = Rc::downgrade(&window);
+        ask.connect_response(None, move |_, response| {
+            if response != "delete" {
+                return;
+            }
+            let (room, id, w) = (room.clone(), id.clone(), w.clone());
+            glib::spawn_future_local(async move {
+                let result = run(async move { room.moderate(&id, "").await }).await;
+                if let (Err(e), Some(w)) = (result, w.upgrade()) {
+                    w.toast(&fill(
+                        &gettext("Not deleted: {error}"),
+                        &[("error", &client::explain(&e))],
+                    ));
+                }
+            });
+        });
+        ask.present(Some(&window.window));
+    }
+
     /// Keeps the view at the end while it's there: whenever the history
     /// grows (a message from either side, a picture loading, an edit) or
     /// the view shrinks, it follows. Scrolling up lets go; scrolling back
@@ -3638,8 +4279,31 @@ impl ChatPage {
         glib::idle_add_local_once(move || {
             let Some(this) = weak.upgrade() else { return };
             let adj = this.scroller.vadjustment();
+            let end = adj.upper() - adj.page_size();
+            // Already on its way there: it goes on, to the new end.
+            if let Some(easing) = this.easing.borrow().as_ref()
+                && easing.state() == adw::AnimationState::Playing
+            {
+                easing.set_value_to(end);
+                return;
+            }
+            let from = adj.value();
+            if this.ease_next.take() && end > from && end - from < adj.page_size() {
+                let weak = Rc::downgrade(&this);
+                let target = adw::CallbackAnimationTarget::new(move |value| {
+                    if let Some(this) = weak.upgrade() {
+                        this.following.set(true);
+                        this.scroller.vadjustment().set_value(value);
+                        this.following.set(false);
+                    }
+                });
+                let easing = adw::TimedAnimation::new(&this.scroller, from, end, 200, target);
+                easing.play();
+                this.easing.replace(Some(easing));
+                return;
+            }
             this.following.set(true);
-            adj.set_value(adj.upper() - adj.page_size());
+            adj.set_value(end);
             this.following.set(false);
         });
     }
@@ -3739,6 +4403,16 @@ impl ChatPage {
         } else {
             self.tray.take()
         };
+        // Those picked after "@" and still named in it, to say so.
+        let mentions: Vec<String> = self
+            .completer
+            .borrow()
+            .as_ref()
+            .map(|c| c.take_chosen())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|nick| crate::styling::contains_word(&body, nick))
+            .collect();
         self.entry.set_text("");
         // Sent: no longer a draft.
         self.save_draft();
@@ -3778,10 +4452,19 @@ impl ChatPage {
                 match mode {
                     Mode::Edit(id) => proxy.correct(&id, &text).await,
                     Mode::Reply(id) => {
-                        let options = HashMap::from([("reply-to", Value::from(id.as_str()))]);
+                        let mut options = HashMap::from([("reply-to", Value::from(id.as_str()))]);
+                        if !mentions.is_empty() {
+                            options.insert("mentions", Value::from(mentions));
+                        }
                         proxy.send(&text, options).await.map(|_| ())
                     }
-                    Mode::New => proxy.send(&text, HashMap::new()).await.map(|_| ()),
+                    Mode::New => {
+                        let mut options = HashMap::new();
+                        if !mentions.is_empty() {
+                            options.insert("mentions", Value::from(mentions));
+                        }
+                        proxy.send(&text, options).await.map(|_| ())
+                    }
                 }
             })
             .await;
@@ -3798,7 +4481,14 @@ impl ChatPage {
                 }
             }
         });
-        self.scroll_to_end();
+        // Down to it only from about the newest messages, where it will
+        // show: someone scrolled back to read stays there. A third of a
+        // screen allows for a wheel that scrolls at a touch.
+        let adj = self.scroller.vadjustment();
+        let from_end = adj.upper() - adj.page_size() - adj.value();
+        if self.stuck.get() || from_end < (adj.page_size() / 3.0).max(80.0) {
+            self.scroll_to_end();
+        }
     }
 }
 
@@ -3883,7 +4573,7 @@ fn quote_tree(
     into: &gtk::Box,
     runs: &[(usize, String)],
     level: usize,
-    label: &dyn Fn(&str) -> gtk::Label,
+    label: &dyn Fn(&str) -> gtk::Widget,
 ) {
     let mut i = 0;
     while i < runs.len() {
@@ -4010,6 +4700,7 @@ fn long_press_on_selection(
 fn fill_attach_menu(menu: &gtk::gio::Menu, camera: bool, microphone: bool) {
     menu.remove_all();
     menu.append(Some(&gettext("Choose _File…")), Some("attach.file"));
+    menu.append(Some(&gettext("_Emoji…")), Some("attach.emoji"));
     if camera {
         menu.append(Some(&gettext("Take _Photo…")), Some("attach.photo"));
     }
@@ -4203,7 +4894,13 @@ struct Composer {
     /// Underlines misspelt words and offers corrections in the context
     /// menu. Kept here so it lives as long as the box.
     _spelling: libspelling::TextBufferAdapter,
+    /// Sees keys before Enter sends: a list of names being offered takes
+    /// Enter, Tab, the arrows and Escape (true when it did).
+    intercept: Rc<RefCell<Option<KeyFilter>>>,
 }
+
+/// Takes a key, or lets it go on (false).
+type KeyFilter = Box<dyn Fn(gdk::Key) -> bool>;
 
 /// The lock shown when messages go out unencrypted.
 const UNENCRYPTED_ICON: &str = "padlock-exclamation-symbolic";
@@ -4235,7 +4932,8 @@ impl Composer {
             .input_hints(gtk::InputHints::SPELLCHECK | gtk::InputHints::EMOJI)
             .top_margin(8)
             .bottom_margin(8)
-            .left_margin(6)
+            // Close to the + before it.
+            .left_margin(0)
             .right_margin(6)
             .css_classes(["composer-text"])
             .extra_menu(&spelling.menu_model())
@@ -4254,7 +4952,7 @@ impl Composer {
             .xalign(0.0)
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Start)
-            .margin_start(7)
+            .margin_start(1)
             .margin_top(8)
             .can_target(false)
             .css_classes(["dim-label"])
@@ -4272,6 +4970,7 @@ impl Composer {
             scroller,
             max_lines: Rc::new(Cell::new(Self::DESKTOP_LINES)),
             _spelling: spelling,
+            intercept: Rc::default(),
         };
         let placeholder = composer.placeholder.clone();
         let this = composer.clone();
@@ -4367,7 +5066,11 @@ impl Composer {
         let keys = gtk::EventControllerKey::builder()
             .propagation_phase(gtk::PropagationPhase::Capture)
             .build();
+        let intercept = self.intercept.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
+            if intercept.borrow().as_ref().is_some_and(|f| f(key)) {
+                return glib::Propagation::Stop;
+            }
             let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
             if enter && !state.contains(gdk::ModifierType::SHIFT_MASK) {
                 f();

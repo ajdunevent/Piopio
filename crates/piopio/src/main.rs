@@ -11,18 +11,23 @@ mod calls;
 mod capture;
 mod chat;
 mod client;
+mod complete;
 mod details;
 mod dialogs;
 mod encryption;
 #[path = "../../piopio-daemon/src/i18n.rs"]
 mod i18n;
 mod location;
+mod marks;
 mod members;
+mod panel;
 mod prefs;
+mod readers;
 mod service_link;
 mod share;
 mod styling;
 mod timefmt;
+mod typing;
 mod viewer;
 mod window;
 

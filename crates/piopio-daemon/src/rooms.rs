@@ -42,6 +42,11 @@ pub struct Occupant {
     pub role: String,
     pub affiliation: String,
     pub show: String,
+    /// Their picture's hash, as the room passes it on (XEP-0153).
+    pub photo: Option<String>,
+    /// Who they are in the room whatever their nickname (XEP-0421), if
+    /// the room says.
+    pub occupant_id: Option<String>,
 }
 
 /// A room as it is right now (not stored).
@@ -58,12 +63,19 @@ pub struct Live {
     pub removed: String,
     pub subject: String,
     pub occupants: BTreeMap<String, Occupant>,
+    /// Nicknames typing (XEP-0085), first come first.
+    pub typing: Vec<String>,
     /// Whether joining was already retried (see presence errors).
     pub retried: bool,
     /// Members-only and non-anonymous: messages can be OMEMO encrypted.
     pub private: bool,
     /// Only members can join.
     pub members_only: bool,
+    /// The room vouches for occupant ids (XEP-0421): it sets them itself,
+    /// so nobody can claim another's.
+    pub occupant_ids: bool,
+    /// The version of message moderation (XEP-0425) the room speaks.
+    pub moderation: Option<u8>,
     /// Everyone affiliated with a private room (they get our keys).
     pub members: Vec<BareJid>,
     /// If we create this room, make it private (members only, real JIDs
@@ -85,6 +97,19 @@ impl Rooms {
     /// Our nickname in `room`, if it is one of our rooms.
     pub async fn nick(&self, room: &str) -> Option<String> {
         self.live.lock().await.get(room).map(|l| l.nick.clone())
+    }
+
+    /// The connection dropped: nobody's typing is known any more. The
+    /// rooms where someone was.
+    pub async fn nobody_typing(&self) -> Vec<String> {
+        let mut was = Vec::new();
+        for (room, live) in self.live.lock().await.iter_mut() {
+            if !live.typing.is_empty() {
+                live.typing.clear();
+                was.push(room.clone());
+            }
+        }
+        was
     }
 
     /// A new XMPP session: nobody is in any room until joined again.
@@ -125,6 +150,30 @@ fn lower(debug: impl std::fmt::Debug) -> String {
     format!("{debug:?}").to_lowercase()
 }
 
+/// What to say when a room put us out, by why: kicked, banned, shutdown,
+/// membership, or anything else.
+fn removed_text(removed: &str) -> String {
+    match removed {
+        "" => String::new(),
+        "banned" => gettext("You were banned from this group chat"),
+        "kicked" => gettext("You were removed from this group chat"),
+        "shutdown" => gettext("This group chat was shut down"),
+        "membership" => gettext("You’re no longer a member of this group chat"),
+        _ => gettext("You’re no longer in this group chat"),
+    }
+}
+
+/// Keeps why a room put us out, and stops joining it by itself.
+async fn remember_removed(session: &Shared, conversation: i64, removed: &str) {
+    if let Ok(Some(mut row)) = session.store.room(conversation).await
+        && (row.autojoin || row.removed != removed)
+    {
+        row.autojoin = false;
+        row.removed = removed.to_owned();
+        let _ = session.store.set_room(row).await;
+    }
+}
+
 /// Exports a stored room on the bus (at startup, or when first joined).
 pub async fn export(session: &Session, conversation: i64, path: OwnedObjectPath, peer: &str) {
     let room = session.store.room(conversation).await.ok().flatten();
@@ -132,8 +181,12 @@ pub async fn export(session: &Session, conversation: i64, path: OwnedObjectPath,
         .as_ref()
         .map(|r| r.nick.clone())
         .unwrap_or_else(|| default_nick(session));
+    // Put out before: still says so.
+    let removed = room.as_ref().map(|r| r.removed.clone()).unwrap_or_default();
     let state = if room.as_ref().is_some_and(|r| r.autojoin) {
         "joining"
+    } else if !removed.is_empty() {
+        "error"
     } else {
         "left"
     };
@@ -144,6 +197,8 @@ pub async fn export(session: &Session, conversation: i64, path: OwnedObjectPath,
             path: Some(path.clone()),
             nick,
             state: state.into(),
+            error: removed_text(&removed),
+            removed,
             ..Default::default()
         },
     );
@@ -209,6 +264,7 @@ pub async fn join_with(
             autojoin: true,
             mam_last_id: None,
             room_name: String::new(),
+            removed: String::new(),
         });
     if let Some(nick) = nick.filter(|n| !n.trim().is_empty()) {
         row.nick = nick.trim().to_owned();
@@ -217,6 +273,7 @@ pub async fn join_with(
         row.password = password;
     }
     row.autojoin = true;
+    row.removed.clear();
     session.store.set_room(row.clone()).await?;
     let nick = row.nick.clone();
     session
@@ -267,6 +324,7 @@ pub async fn leave(session: &Session, room: &BareJid) {
     };
     if let Ok(Some(mut row)) = session.store.room(live.conversation).await {
         row.autojoin = false;
+        row.removed.clear();
         let _ = session.store.set_room(row.clone()).await;
         let s = session.clone();
         let room2 = room.clone();
@@ -431,6 +489,7 @@ async fn join_quietly(
         autojoin: true,
         mam_last_id: known.as_ref().and_then(|r| r.mam_last_id.clone()),
         room_name: known.map(|r| r.room_name).unwrap_or_default(),
+        removed: String::new(),
     };
     session.store.set_room(row.clone()).await?;
     let nick = row.nick.clone();
@@ -592,6 +651,7 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                         .rooms
                         .update(room.as_str(), |l| l.removed = "banned".into())
                         .await;
+                    remember_removed(session, live.conversation, "banned").await;
                     room_changed(session, room.as_str()).await;
                 }
             }
@@ -605,6 +665,7 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                 .rooms
                 .update(room.as_str(), |l| {
                     let old = l.occupants.remove(&nick);
+                    l.typing.retain(|n| *n != nick);
                     if let (Some(new), Some(old)) = (&new_nick, old) {
                         l.occupants.insert(new.clone(), old);
                     }
@@ -628,21 +689,12 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                     } else {
                         ""
                     };
-                    let error = match removed {
-                        "banned" => gettext("You were banned from this group chat"),
-                        "kicked" => gettext("You were removed from this group chat"),
-                        "shutdown" => gettext("This group chat was shut down"),
-                        "membership" => gettext("You’re no longer a member of this group chat"),
-                        _ => String::new(),
-                    };
+                    let error = removed_text(removed);
                     // Not joined again by itself when we come back online,
-                    // here; other devices keep their own bookmark.
-                    if !removed.is_empty()
-                        && let Ok(Some(mut row)) = session.store.room(live.conversation).await
-                        && row.autojoin
-                    {
-                        row.autojoin = false;
-                        let _ = session.store.set_room(row).await;
+                    // here (other devices keep their own bookmark), and
+                    // still said after a restart.
+                    if !removed.is_empty() {
+                        remember_removed(session, live.conversation, removed).await;
                     }
                     session
                         .rooms
@@ -665,6 +717,8 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
         PresenceType::None => {
             let occupant = Occupant {
                 jid: user.jid.clone(),
+                photo: crate::avatars::photo_hash(presence),
+                occupant_id: occupant_id(&presence.payloads),
                 role: user.role.clone(),
                 affiliation: user.affiliation.clone(),
                 show: presence
@@ -674,6 +728,20 @@ pub async fn presence(session: &Session, presence: &Presence) -> bool {
                     .unwrap_or_else(|| "available".into()),
             };
             let joined_now = statuses.contains(&Status::SelfPresence) && live.state != "joined";
+            // A new picture of someone already shown: fetched again. Others'
+            // wait until they show (see avatars::appeared).
+            if !is_self {
+                let key = picture_key(&live, room.as_str(), &nick, &occupant);
+                let photo = occupant.photo.clone();
+                let s = session.clone();
+                let (r, n) = (room.to_string(), nick.clone());
+                tokio::spawn(async move {
+                    let current = s.store.avatar(s.account_id, key).await.ok().flatten();
+                    if current.is_some_and(|(h, _)| photo.is_some_and(|p| p != h)) {
+                        crate::avatars::appeared(&s, &r, &n).await;
+                    }
+                });
+            }
             session
                 .rooms
                 .update(room.as_str(), |l| {
@@ -821,6 +889,14 @@ async fn learn(session: &Session, room: &BareJid) {
         _ => (vec![], None),
     };
     let members_only = features.iter().any(|f| f == "muc_membersonly");
+    let occupant_ids = features.iter().any(|f| f == OCCUPANT_ID);
+    let moderation = if features.iter().any(|f| f == crate::rich::MODERATE) {
+        Some(1)
+    } else if features.iter().any(|f| f == crate::rich::MODERATE_0) {
+        Some(0)
+    } else {
+        None
+    };
     let private = features.iter().any(|f| f == "muc_nonanonymous") && members_only;
     if let Some(name) = name
         && let Some(live) = session.rooms.get(room.as_str()).await
@@ -868,6 +944,8 @@ async fn learn(session: &Session, room: &BareJid) {
         .update(room.as_str(), |l| {
             l.private = private;
             l.members_only = members_only;
+            l.occupant_ids = occupant_ids;
+            l.moderation = moderation;
             l.members = members;
         })
         .await;
@@ -1313,8 +1391,10 @@ async fn room_changed(session: &Shared, room: &str) {
         let _ = object.owner_changed(e).await;
         let _ = object.affiliation_changed(e).await;
         let _ = object.role_changed(e).await;
+        let _ = object.can_moderate_changed(e).await;
         let _ = object.members_only_changed(e).await;
     }
+    typing_changed(session, room).await;
 }
 
 async fn occupants_changed(session: &Shared, room: &str) {
@@ -1324,6 +1404,207 @@ async fn occupants_changed(session: &Shared, room: &str) {
     if let Ok(emitter) = SignalEmitter::new(&session.bus, path) {
         let _ = RoomObject::occupants_changed(&emitter).await;
     }
+    typing_changed(session, room).await;
+    if let Some(live) = session.rooms.get(room).await {
+        announce_pictures(session, &live).await;
+    }
+}
+
+pub const OCCUPANT_ID: &str = "urn:xmpp:occupant-id:0";
+
+/// The occupant id (XEP-0421) among a stanza's payloads.
+pub fn occupant_id(payloads: &[Element]) -> Option<String> {
+    payloads
+        .iter()
+        .find(|p| p.is("occupant-id", OCCUPANT_ID))
+        .and_then(|p| p.attr("id"))
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+/// Who someone in a room is, to keep their picture and how far they've
+/// read: their real JID where the room shows it, else the id the room
+/// vouches for (`room#id`, which no JID can be), else `room/nick`.
+pub fn person_key(
+    room: &str,
+    nick: &str,
+    jid: &str,
+    occupant_id: Option<&str>,
+    vouched: bool,
+) -> String {
+    if let Ok(j) = jid.parse::<Jid>() {
+        return j.to_bare().to_string();
+    }
+    match occupant_id {
+        Some(id) if vouched => format!("{room}#{id}"),
+        _ => format!("{room}/{nick}"),
+    }
+}
+
+/// Where a person's picture is kept (see person_key).
+pub fn picture_key(live: &Live, room: &str, nick: &str, occupant: &Occupant) -> String {
+    person_key(
+        room,
+        nick,
+        &occupant.jid,
+        occupant.occupant_id.as_deref(),
+        live.occupant_ids,
+    )
+}
+
+/// A picture changed (`key`: a JID, or room/nickname): rooms with that
+/// person in them announce their Pictures again.
+pub async fn pictures_changed(session: &Shared, key: &str) {
+    let rooms: Vec<(String, Live)> = session
+        .rooms
+        .live
+        .lock()
+        .await
+        .iter()
+        .map(|(r, l)| (r.clone(), l.clone()))
+        .collect();
+    for (room, live) in rooms {
+        let there = live
+            .occupants
+            .iter()
+            .any(|(nick, o)| picture_key(&live, &room, nick, o) == key);
+        if there || key.starts_with(&format!("{room}/")) {
+            announce_pictures(session, &live).await;
+        }
+    }
+}
+
+async fn announce_pictures(session: &Shared, live: &Live) {
+    if let Some(path) = &live.path
+        && let Ok(iface) = session
+            .bus
+            .object_server()
+            .interface::<_, RoomObject>(path)
+            .await
+    {
+        let _ = iface
+            .get()
+            .await
+            .pictures_changed(iface.signal_emitter())
+            .await;
+    }
+}
+
+/// Someone in the room started (`composing`) or stopped typing.
+pub async fn typing(session: &Session, room: &str, nick: &str, composing: bool) {
+    let changed = session
+        .rooms
+        .update(room, |l| {
+            let was = l.typing.iter().any(|n| n == nick);
+            if composing && !was {
+                l.typing.push(nick.to_owned());
+            } else if !composing && was {
+                l.typing.retain(|n| n != nick);
+            }
+            was != composing
+        })
+        .await
+        .unwrap_or(false);
+    if changed {
+        typing_changed(session, room).await;
+    }
+    if composing {
+        crate::avatars::appeared(session, room, nick).await;
+    }
+}
+
+/// `nick` has read the room up to the message others know as `id`
+/// (XEP-0333), at `at` (milliseconds).
+pub async fn read_marker(
+    session: &Session,
+    room: &str,
+    nick: &str,
+    occupant_id: Option<String>,
+    id: String,
+    at: i64,
+) {
+    let Some(live) = session.rooms.get(room).await else {
+        return;
+    };
+    let Ok(Some(message)) = session.store.find_message(live.conversation, id).await else {
+        return;
+    };
+    // The same person under another nickname later, where the room shows
+    // who they are.
+    let occupant = live.occupants.get(nick);
+    let reader = person_key(
+        room,
+        nick,
+        occupant.map_or("", |o| o.jid.as_str()),
+        occupant_id
+            .as_deref()
+            .or_else(|| occupant.and_then(|o| o.occupant_id.as_deref())),
+        live.occupant_ids,
+    );
+    let changed = session
+        .store
+        .set_reader(live.conversation, reader, nick.to_owned(), message.id, at)
+        .await
+        .unwrap_or(false);
+    if changed
+        && let Some(path) = &live.path
+        && let Ok(iface) = session
+            .bus
+            .object_server()
+            .interface::<_, RoomObject>(path)
+            .await
+    {
+        let _ = iface
+            .get()
+            .await
+            .readers_changed(iface.signal_emitter())
+            .await;
+    }
+    crate::avatars::appeared(session, room, nick).await;
+}
+
+/// The connection dropped: nobody shows as typing.
+pub async fn offline(session: &Shared) {
+    for room in session.rooms.nobody_typing().await {
+        typing_changed(session, &room).await;
+    }
+}
+
+/// Announces Typing, and the conversation's PeerState with it: composing
+/// while anyone types, so the chat list and header show dots.
+async fn typing_changed(session: &Shared, room: &str) {
+    let Some(live) = session.rooms.get(room).await else {
+        return;
+    };
+    if let Some(path) = &live.path
+        && let Ok(iface) = session
+            .bus
+            .object_server()
+            .interface::<_, RoomObject>(path)
+            .await
+    {
+        let _ = iface
+            .get()
+            .await
+            .typing_changed(iface.signal_emitter())
+            .await;
+    }
+    let anyone = !typers(&live).is_empty();
+    if let Ok(jid) = room.parse::<BareJid>() {
+        session
+            .conversations
+            .peer_typing(session, &jid, if anyone { "composing" } else { "" })
+            .await;
+    }
+}
+
+/// Those typing who are still in the room.
+fn typers(live: &Live) -> Vec<String> {
+    live.typing
+        .iter()
+        .filter(|n| live.occupants.contains_key(*n))
+        .cloned()
+        .collect()
 }
 
 /// `net.dunevent.Piopio.Room`, beside the Conversation interface of rooms.
@@ -1368,6 +1649,57 @@ impl RoomObject {
     #[zbus(property)]
     async fn removed(&self) -> String {
         self.live().await.removed
+    }
+
+    /// Nicknames of those typing, first come first.
+    #[zbus(property)]
+    async fn typing(&self) -> Vec<String> {
+        typers(&self.live().await)
+    }
+
+    /// Pictures by nickname: of those in the room, and of those who have
+    /// read it (by the name they had then) where known.
+    #[zbus(property)]
+    async fn pictures(&self) -> HashMap<String, String> {
+        let live = self.live().await;
+        let session = &self.session;
+        let known = crate::avatars::paths(session).await;
+        let mut pictures = HashMap::new();
+        let readers = session
+            .store
+            .readers(live.conversation)
+            .await
+            .unwrap_or_default();
+        for (reader, name, _, _) in readers {
+            if let Some(path) = known.get(&reader) {
+                pictures.insert(name, path.clone());
+            }
+        }
+        for (nick, o) in &live.occupants {
+            if nick == &live.nick {
+                continue;
+            }
+            if let Some(path) = known.get(&picture_key(&live, &self.room, nick, o)) {
+                pictures.insert(nick.clone(), path.clone());
+            }
+        }
+        pictures
+    }
+
+    /// How far each person has read, first to read first: who (a JID, or
+    /// room/nickname), their nickname then, the message (its "id" in
+    /// GetMessages) and when, in milliseconds.
+    #[zbus(property)]
+    async fn readers(&self) -> Vec<(String, String, String, i64)> {
+        let conversation = self.live().await.conversation;
+        self.session
+            .store
+            .readers(conversation)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(reader, name, message, at)| (reader, name, message.to_string(), at))
+            .collect()
     }
 
     #[zbus(property)]
@@ -1490,6 +1822,51 @@ impl RoomObject {
         ours(&self.live().await).1
     }
 
+    /// Whether we can remove others' messages: the room allows it
+    /// (XEP-0425) and we're a moderator there.
+    #[zbus(property)]
+    async fn can_moderate(&self) -> bool {
+        let live = self.live().await;
+        live.moderation.is_some() && ours(&live).1 == "moderator"
+    }
+
+    /// Removes someone's message for everyone (moderators): `id` as in
+    /// GetMessages, with an optional reason.
+    async fn moderate(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        id: &str,
+        reason: &str,
+    ) -> zbus::fdo::Result<()> {
+        access::check(&header)?;
+        let failed = |e: String| zbus::fdo::Error::Failed(e);
+        let live = self.live().await;
+        let Some(version) = live.moderation else {
+            return Err(failed(gettext("This group chat can’t remove messages")));
+        };
+        let row = id
+            .parse::<i64>()
+            .ok()
+            .map(|id| self.session.store.message_by_id(live.conversation, id));
+        let row = match row {
+            Some(found) => found.await.ok().flatten(),
+            None => None,
+        };
+        let Some(server_id) = row.and_then(|r| r.server_id) else {
+            return Err(failed(gettext("The group chat doesn’t know that message")));
+        };
+        let room: BareJid = self
+            .room
+            .parse()
+            .map_err(|_| failed(gettext("not a room")))?;
+        let request = crate::rich::moderate_request(&server_id, reason, version);
+        self.session
+            .iq(crate::pep::set(Some(Jid::from(room)), request))
+            .await
+            .map_err(|e| failed(format!("{:#}", refused(&e))))?;
+        Ok(())
+    }
+
     /// Everyone in the room's records. Keys: jid, affiliation (owner,
     /// admin, member or outcast), nick (reserved, may be empty). Fails when
     /// the room doesn't show its members to us.
@@ -1575,6 +1952,45 @@ impl RoomObject {
     /// People came, went or changed.
     #[zbus(signal)]
     async fn occupants_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod person_tests {
+    use super::*;
+
+    #[test]
+    fn who_someone_is() {
+        let room = "club@conference.example.org";
+        // Their real JID wins, whatever else is known.
+        assert_eq!(
+            person_key(room, "Ana", "ana@example.org/phone", Some("x1"), true),
+            "ana@example.org"
+        );
+        // An id the room vouches for keeps them across nicknames.
+        assert_eq!(
+            person_key(room, "Ana", "", Some("x1"), true),
+            format!("{room}#x1")
+        );
+        assert_eq!(
+            person_key(room, "Ana2", "", Some("x1"), true),
+            person_key(room, "Ana", "", Some("x1"), true)
+        );
+        // One the room doesn't vouch for could be anyone's.
+        assert_eq!(
+            person_key(room, "Ana", "", Some("x1"), false),
+            format!("{room}/Ana")
+        );
+        assert_eq!(
+            person_key(room, "Ana", "", None, true),
+            format!("{room}/Ana")
+        );
+
+        let p: Element = "<message xmlns='jabber:client'><occupant-id xmlns='urn:xmpp:occupant-id:0' id='x1'/></message>"
+            .parse()
+            .unwrap();
+        let payloads: Vec<Element> = p.children().cloned().collect();
+        assert_eq!(occupant_id(&payloads).as_deref(), Some("x1"));
+    }
 }
 
 #[cfg(test)]

@@ -451,7 +451,7 @@ pub(crate) async fn devices_changed(shared: &Shared, jid: &BareJid) {
 /// Makes sure we know `jid`'s devices: fetched once per login, and again
 /// once the list is old (notifications keep contacts' lists current).
 /// True if either list was fetched now.
-async fn ensure_devices(shared: &Shared, jid: &BareJid) -> bool {
+pub async fn ensure_devices(shared: &Shared, jid: &BareJid) -> bool {
     let fetched2 = crate::omemo2::ensure_devices(shared, jid).await;
     if let Some(when) = shared.omemo.fetched.lock().await.get(jid.as_str())
         && when.elapsed() < DEVICE_LIST_TTL

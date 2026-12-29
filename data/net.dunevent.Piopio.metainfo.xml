@@ -6,7 +6,7 @@
   <name>Piopio</name>
   <summary>Chat over XMPP with end-to-end encryption</summary>
   <developer id="net.dunevent">
-    <name>Piopio Contributors</name>
+    <name>Piopio contributors</name>
   </developer>
   <description>
     <p>
@@ -61,6 +61,22 @@
   </screenshots>
 
   <releases>
+    <release version="0.5.0" date="2026-12-28">
+      <description>
+        <p>Group chats show more of who is there and what they are doing.</p>
+        <ul>
+          <li>Messages show their sender’s picture, and the typing dots show who is typing</li>
+          <li>Each message shows who has read up to it, following each conversation’s Send Read Receipts setting</li>
+          <li>Typing “@” offers people’s names, and names a message mentions are highlighted in your accent color</li>
+          <li>Moderators can delete anyone’s message where the group chat allows it</li>
+          <li>Being removed from a group chat is still shown after a restart</li>
+          <li>The + menu in the message box has an emoji panel, which also offers more reactions</li>
+          <li>Resting the pointer on a reaction, or on who has read a message, lists the people</li>
+          <li>Conversations use more of a wide window</li>
+          <li>Pictures claiming to be enormous are refused instead of freezing Piopio</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-28">
       <description>
         <ul>

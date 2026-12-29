@@ -356,6 +356,8 @@ async fn run(
                         crate::jingle::offline(&s).await;
                         crate::groupcall::offline(&s).await;
                         s.features.offline().await;
+                        s.conversations.nobody_typing(&s).await;
+                        crate::rooms::offline(&s).await;
                     });
                     connected = false;
                     shared.online.send_replace(false);
@@ -397,6 +399,8 @@ async fn run(
     } else {
         drop(stream);
     }
+    shared.conversations.nobody_typing(&shared).await;
+    crate::rooms::offline(&shared).await;
     set_state(&iface, State::Disconnected, None).await;
 }
 

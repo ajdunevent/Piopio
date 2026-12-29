@@ -26,20 +26,31 @@ struct Frame {
 type RawFrame = (u32, u32, Vec<u8>, Duration);
 
 fn decode(path: &str) -> anyhow::Result<Vec<RawFrame>> {
+    use image::ImageDecoder;
     let data = std::fs::read(path)?;
     let cursor = std::io::Cursor::new(&data);
+    // Each frame is as large as the whole: one that would take more than
+    // all the frames may doesn't even start (see viewer::BUDGET).
+    let fits = |d: &dyn ImageDecoder| {
+        anyhow::ensure!(d.total_bytes() <= MAX_BYTES as u64, "too large to show");
+        Ok(())
+    };
     let frames: Box<dyn Iterator<Item = image::ImageResult<image::Frame>>> =
         match image::guess_format(&data)? {
             image::ImageFormat::Gif => {
-                Box::new(image::codecs::gif::GifDecoder::new(cursor)?.into_frames())
+                let decoder = image::codecs::gif::GifDecoder::new(cursor)?;
+                fits(&decoder)?;
+                Box::new(decoder.into_frames())
             }
-            image::ImageFormat::Png => Box::new(
-                image::codecs::png::PngDecoder::new(cursor)?
-                    .apng()?
-                    .into_frames(),
-            ),
+            image::ImageFormat::Png => {
+                let decoder = image::codecs::png::PngDecoder::new(cursor)?;
+                fits(&decoder)?;
+                Box::new(decoder.apng()?.into_frames())
+            }
             image::ImageFormat::WebP => {
-                Box::new(image::codecs::webp::WebPDecoder::new(cursor)?.into_frames())
+                let decoder = image::codecs::webp::WebPDecoder::new(cursor)?;
+                fits(&decoder)?;
+                Box::new(decoder.into_frames())
             }
             other => anyhow::bail!("{other:?} doesn't animate"),
         };

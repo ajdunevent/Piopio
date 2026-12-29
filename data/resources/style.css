@@ -63,9 +63,40 @@ button.message-menu:hover { opacity: 1; }
 }
 /* Nested quotes: a bar each, faded and shrunk only once. */
 .bubble .quote .quote { opacity: 1; font-size: inherit; margin-bottom: 0; }
-button.reply-badge { min-height: 18px; min-width: 0; padding: 0 7px; margin: 0 2px; }
-.reactions { margin: 0 6px; }
-button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-size: smaller; }
+/* All emoji, above the message box (as in Spoon). */
+.emoji-panel {
+  background-color: @headerbar_bg_color;
+  box-shadow: 0 0 0 1px @headerbar_shade_color;
+  border-radius: 16px 16px 0 0;
+  padding: 4px 12px 0 12px; margin-top: 2px;
+}
+.panel-list { background: none; }
+.panel-list > row { padding: 0; background: none; }
+.panel-title { font-weight: bold; font-size: smaller; opacity: 0.8; padding: 10px 4px 2px 4px; }
+button.panel-cell { padding: 2px; min-width: 44px; min-height: 44px; font-size: 24px; font-weight: normal; }
+/* Names offered after "@" in a group chat. */
+.completer > contents { padding: 4px; }
+.completions { background: none; }
+.completions row { min-height: 32px; padding: 0 8px; }
+/* Who has read up to a message, and who is typing: stacked pictures. */
+button.readers { padding: 0; min-width: 0; min-height: 0; border-radius: 9px; }
+button.readers avatar, .typers avatar { outline: 1px solid @window_bg_color; outline-offset: 0; }
+.readers-more {
+  background-color: mix(@window_bg_color, @window_fg_color, 0.2);
+  border-radius: 22%; outline: 1px solid @window_bg_color;
+}
+/* No taller than the time beside it: a reply mustn’t make the message grow. */
+button.reply-badge { min-height: 18px; min-width: 0; padding: 0 7px; margin: -2px 2px; }
+/* Over the message's edge, so not see-through, and set off from it by
+   the chat's own background. */
+.reactions { margin: -7px 8px 4px 8px; }
+button.reaction {
+  padding: 0 8px; min-height: 24px; border-radius: 999px; font-size: smaller;
+  background-color: mix(@window_bg_color, @window_fg_color, 0.14);
+  box-shadow: 0 0 0 2px @window_bg_color;
+}
+button.reaction:hover { background-color: mix(@window_bg_color, @window_fg_color, 0.2); }
+button.reaction:checked { background-color: mix(@window_bg_color, @window_fg_color, 0.3); }
 .attachment-picture { border-radius: 8px; }
 .attachment { min-width: 200px; }
 
@@ -84,6 +115,9 @@ button.reaction { padding: 0 8px; min-height: 24px; border-radius: 999px; font-s
 }
 .composer-box textview, .composer-box textview > text { background: none; }
 .composer-button, .composer button.send { min-width: 36px; min-height: 36px; padding: 0; }
+/* Still a full-height target, but with no room to spare beside the text. */
+.composer menubutton.add-button { min-width: 0; }
+.composer menubutton.add-button > button { min-width: 28px; }
 /* The lock: quiet when encrypted. Unencrypted, its "!" takes the theme's warning color. */
 .composer .encryption.on { color: alpha(currentColor, 0.45); }
 .encryption-menu button label { font-weight: normal; }
@@ -147,7 +181,6 @@ button.hidden-picture:hover {
 }
 
 /* The peer is typing: three dots bouncing in turn. */
-.typing-bubble { padding: 12px 14px; margin-top: 2px; }
 .typing-dot {
   min-width: 7px;
   min-height: 7px;

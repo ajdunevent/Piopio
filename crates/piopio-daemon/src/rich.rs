@@ -164,6 +164,168 @@ pub async fn retract(session: &Session, conversation: i64, target: MessageRow, s
     }
 }
 
+pub const REFERENCE: &str = "urn:xmpp:reference:0";
+
+/// Whom a message says it mentions (XEP-0372): each one's address, as
+/// `room/nick` or a JID.
+pub fn mentions(message: &Message) -> Vec<String> {
+    message
+        .payloads
+        .iter()
+        .filter(|p| p.is("reference", REFERENCE) && p.attr("type") == Some("mention"))
+        .filter_map(|p| p.attr("uri")?.strip_prefix("xmpp:"))
+        .map(|uri| percent_decode(uri.split('?').next().unwrap_or(uri)))
+        .collect()
+}
+
+/// Marks each whole-word `nick` in `body` as a mention of them in `room`
+/// (XEP-0372), counting in characters as it says.
+pub fn mention_elements(body: &str, room: &str, nicks: &[String]) -> Vec<Element> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut out = Vec::new();
+    for nick in nicks {
+        let wanted: Vec<char> = nick.chars().collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        // As the window has it (styling::contains_word).
+        let edge = |i: usize| {
+            chars
+                .get(i)
+                .is_none_or(|c| !(c.is_alphanumeric() || *c == '_'))
+        };
+        let mut at = 0;
+        while at + wanted.len() <= chars.len() {
+            let here = chars[at..at + wanted.len()]
+                .iter()
+                .zip(&wanted)
+                .all(|(a, b)| a.to_lowercase().eq(b.to_lowercase()));
+            if here && (at == 0 || edge(at - 1)) && edge(at + wanted.len()) {
+                out.push(
+                    Element::builder("reference", REFERENCE)
+                        .attr(crate::pep::n("type"), "mention")
+                        .attr(crate::pep::n("begin"), at.to_string())
+                        .attr(crate::pep::n("end"), (at + wanted.len()).to_string())
+                        .attr(
+                            crate::pep::n("uri"),
+                            format!("xmpp:{room}/{}", percent_encode(nick)),
+                        )
+                        .build(),
+                );
+                at += wanted.len();
+            } else {
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(b) = text
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether `body` names `nick`: as a whole word, in any case.
+pub fn names(body: &str, nick: &str) -> bool {
+    !mention_elements(body, "", &[nick.to_owned()]).is_empty()
+}
+
+pub const MODERATE: &str = "urn:xmpp:message-moderate:1";
+pub const MODERATE_0: &str = "urn:xmpp:message-moderate:0";
+
+/// A group chat telling that a moderator removed a message (XEP-0425): the
+/// message's id in the room.
+pub fn moderation(message: &Message) -> Option<String> {
+    // Version 1: a retraction from the room, saying who moderated.
+    let v1 = message
+        .payloads
+        .iter()
+        .find(|p| p.is("retract", RETRACT) && p.has_child("moderated", MODERATE))
+        .and_then(|r| r.attr("id"));
+    // Version 0: through fastening.
+    let v0 = message
+        .payloads
+        .iter()
+        .find(|p| {
+            p.is("apply-to", FASTEN)
+                && p.get_child("moderated", MODERATE_0)
+                    .is_some_and(|m| m.has_child("retract", RETRACT_0))
+        })
+        .and_then(|a| a.attr("id"));
+    v1.or(v0).map(str::to_owned)
+}
+
+/// What asks a group chat to remove someone's message (XEP-0425), by its
+/// id in the room, in the version the room speaks (1, else 0).
+pub fn moderate_request(id: &str, reason: &str, version: u8) -> Element {
+    let with_reason = |e: tokio_xmpp::minidom::ElementBuilder, ns: &str| {
+        if reason.is_empty() {
+            e
+        } else {
+            e.append(Element::builder("reason", ns).append(reason).build())
+        }
+    };
+    if version >= 1 {
+        let moderate = Element::builder("moderate", MODERATE)
+            .attr(crate::pep::n("id"), id)
+            .append(Element::builder("retract", RETRACT).build());
+        with_reason(moderate, MODERATE).build()
+    } else {
+        let moderate = Element::builder("moderate", MODERATE_0)
+            .append(Element::builder("retract", RETRACT_0).build());
+        Element::builder("apply-to", FASTEN)
+            .attr(crate::pep::n("id"), id)
+            .append(with_reason(moderate, MODERATE_0).build())
+            .build()
+    }
+}
+
+/// Removes a message a moderator removed, whoever wrote it.
+pub async fn moderated(session: &Session, conversation: i64, target: MessageRow) {
+    if target.retracted {
+        return;
+    }
+    if session.store.retract_message(target.id).await.is_ok() {
+        let changes = HashMap::from([
+            ("retracted", Value::from(true)),
+            ("body", Value::from("")),
+            (
+                "reactions",
+                Value::from(HashMap::<String, Vec<String>>::new()),
+            ),
+        ]);
+        emit_changed(session, conversation, target.id, changes).await;
+    }
+}
+
 /// Applies someone's reactions.
 pub async fn react(
     session: &Session,
@@ -362,5 +524,78 @@ mod tests {
         assert_eq!(retraction(&message).as_deref(), Some("m2"));
         message.payloads.remove(0);
         assert_eq!(retraction(&message).as_deref(), Some("m2"));
+    }
+
+    #[test]
+    fn moderation_both_versions() {
+        let parse = |xml: &str| -> Message {
+            let e: Element = xml.parse().unwrap();
+            Message::try_from(e).unwrap()
+        };
+        let v1 = parse(
+            "<message xmlns='jabber:client' type='groupchat' from='r@c.example'>\
+             <retract xmlns='urn:xmpp:message-retract:1' id='s1'>\
+             <moderated xmlns='urn:xmpp:message-moderate:1' by='r@c.example/mod'/>\
+             <reason>spam</reason></retract></message>",
+        );
+        assert_eq!(moderation(&v1).as_deref(), Some("s1"));
+        let v0 = parse(
+            "<message xmlns='jabber:client' type='groupchat' from='r@c.example'>\
+             <apply-to xmlns='urn:xmpp:fasten:0' id='s0'>\
+             <moderated xmlns='urn:xmpp:message-moderate:0' by='r@c.example/mod'>\
+             <retract xmlns='urn:xmpp:message-retract:0'/></moderated></apply-to></message>",
+        );
+        assert_eq!(moderation(&v0).as_deref(), Some("s0"));
+        // An ordinary retraction by its sender isn't a moderation.
+        let own = parse(
+            "<message xmlns='jabber:client' type='groupchat' from='r@c.example/ana'>\
+             <retract xmlns='urn:xmpp:message-retract:1' id='m1'/></message>",
+        );
+        assert_eq!(moderation(&own), None);
+
+        let asked = moderate_request("s1", "spam", 1);
+        assert!(asked.is("moderate", MODERATE));
+        assert_eq!(asked.attr("id"), Some("s1"));
+        assert!(asked.has_child("retract", RETRACT));
+        let asked = moderate_request("s0", "", 0);
+        assert!(asked.is("apply-to", FASTEN));
+        assert!(
+            asked
+                .get_child("moderate", MODERATE_0)
+                .is_some_and(|m| m.has_child("retract", RETRACT_0))
+        );
+    }
+
+    #[test]
+    fn mentions_both_ways() {
+        let nicks = vec!["Rosa".to_owned(), "Ana Li".to_owned()];
+        let refs = mention_elements(
+            "Thanks rosa and Ana Li, not Rosalynn",
+            "r@c.example",
+            &nicks,
+        );
+        let spans: Vec<_> = refs
+            .iter()
+            .map(|r| {
+                (
+                    r.attr("begin").unwrap(),
+                    r.attr("end").unwrap(),
+                    r.attr("uri").unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                ("7", "11", "xmpp:r@c.example/Rosa"),
+                ("16", "22", "xmpp:r@c.example/Ana%20Li"),
+            ]
+        );
+        let mut message = Message::groupchat(None);
+        message.payloads = refs;
+        assert_eq!(
+            mentions(&message),
+            ["r@c.example/Rosa", "r@c.example/Ana Li"]
+        );
     }
 }

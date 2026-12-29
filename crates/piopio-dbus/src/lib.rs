@@ -415,7 +415,7 @@ pub trait Conversation {
 }
 
 /// Version of the Room interface implemented by this build.
-pub const ROOM_API_VERSION: u32 = 2;
+pub const ROOM_API_VERSION: u32 = 3;
 
 /// Client side of `net.dunevent.Piopio.Room`, on group chat conversations.
 #[zbus::proxy(
@@ -438,6 +438,28 @@ pub trait Room {
     /// membership; otherwise empty.
     #[zbus(property)]
     fn removed(&self) -> zbus::Result<String>;
+    /// Whether we can remove others' messages (moderators, where the room
+    /// allows it).
+    #[zbus(property)]
+    fn can_moderate(&self) -> zbus::Result<bool>;
+
+    /// Removes someone's message for everyone (moderators): `id` as in
+    /// GetMessages, with an optional reason.
+    fn moderate(&self, id: &str, reason: &str) -> zbus::Result<()>;
+
+    /// Nicknames of those typing, first come first.
+    #[zbus(property)]
+    fn typing(&self) -> zbus::Result<Vec<String>>;
+    /// Pictures (paths) by nickname: of those in the room, and of those
+    /// who have read it.
+    #[zbus(property)]
+    fn pictures(&self) -> zbus::Result<std::collections::HashMap<String, String>>;
+
+    /// How far each person has read, first to read first: who (a JID, or
+    /// room/nickname), their nickname then, the message (its "id" in
+    /// GetMessages) and when, in milliseconds.
+    #[zbus(property)]
+    fn readers(&self) -> zbus::Result<Vec<(String, String, String, i64)>>;
 
     /// Who is in the room. Keys: nick, jid, role, affiliation, show.
     fn get_occupants(&self) -> zbus::Result<Vec<Dict>>;
