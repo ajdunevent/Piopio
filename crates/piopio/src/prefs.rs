@@ -158,6 +158,28 @@ fn build(
         .numeric(true)
         .build();
     pictures.add(&auto_download);
+    let choices = [gettext("Send"), gettext("New Line")];
+    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let enter = adw::ComboRow::builder()
+        .title(gettext("Enter Key"))
+        .subtitle(gettext("Shift+Enter always starts a new line"))
+        .model(&gtk::StringList::new(&choices))
+        .selected(u32::from(window.enter_new_line.get()))
+        .build();
+    {
+        let (d, w) = (daemon.clone(), window.clone());
+        enter.connect_selected_notify(move |row| {
+            let on = row.selected() == 1;
+            w.enter_new_line.set(on);
+            let (d, w) = (d.clone(), w.clone());
+            glib::spawn_future_local(async move {
+                if let Err(e) = run(async move { d.set_enter_new_line(on).await }).await {
+                    w.toast(&client::explain(&e));
+                }
+            });
+        });
+    }
+    pictures.add(&enter);
     page.add(&pictures);
     {
         // Filled in from the daemon, then changes go back to it.

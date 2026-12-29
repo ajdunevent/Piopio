@@ -232,8 +232,8 @@ fn build(
         let (title, a) = (d.title.clone(), avatar.clone());
         click.connect_released(move |_, _, _, _| {
             let none = crate::viewer::Actions {
-                save: None,
-                copy: None,
+                save: false,
+                copy: false,
             };
             crate::viewer::show(&a, &title, std::path::Path::new(&path), none);
         });

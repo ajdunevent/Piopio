@@ -214,6 +214,26 @@ impl Daemon {
     }
 
     /// Disconnects everything and exits.
+    /// The emoji used most in messages and reactions on this device, the
+    /// most first.
+    fn used_emoji(&self, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<Vec<String>> {
+        access::check(&header)?;
+        Ok(crate::settings::get().map_or_else(Vec::new, |s| s.used_emoji()))
+    }
+
+    /// Counts one more use of an emoji; gives the most used then.
+    async fn count_emoji(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        emoji: &str,
+    ) -> zbus::fdo::Result<Vec<String>> {
+        access::check(&header)?;
+        match crate::settings::get() {
+            Some(s) => Ok(s.count_emoji(emoji).await),
+            None => Ok(Vec::new()),
+        }
+    }
+
     async fn quit(&self, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<()> {
         access::check(&header)?;
         let _ = self.quit.send(true);
@@ -273,6 +293,20 @@ impl Daemon {
     async fn set_hide_images(&mut self, on: bool) {
         if let Some(s) = crate::settings::get() {
             s.set_hide_images(on).await;
+        }
+    }
+
+    /// Whether Enter starts a new line in the message box, sending only
+    /// with Ctrl. Writable.
+    #[zbus(property)]
+    fn enter_new_line(&self) -> bool {
+        crate::settings::get().is_some_and(|s| s.enter_new_line())
+    }
+
+    #[zbus(property)]
+    async fn set_enter_new_line(&mut self, on: bool) {
+        if let Some(s) = crate::settings::get() {
+            s.set_enter_new_line(on).await;
         }
     }
 

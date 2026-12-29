@@ -113,6 +113,11 @@ pub struct Window {
     open: RefCell<Option<(String, Rc<ChatPage>)>>,
     /// The Hide Images preference: pictures wait for a click.
     pub hide_images: Cell<bool>,
+    /// The Enter Key preference: Enter starts a new line, sending only
+    /// with Ctrl.
+    pub enter_new_line: Cell<bool>,
+    /// The emoji used most on this device, the most first.
+    pub used_emoji: RefCell<Vec<String>>,
     /// Whether the conversations have been loaded: until then the list
     /// shows its loading page, not "No Chats Yet" for a moment.
     loaded: Cell<bool>,
@@ -426,6 +431,8 @@ impl Window {
             entries: RefCell::new(HashMap::new()),
             accounts: RefCell::new(Vec::new()),
             hide_images: Cell::new(false),
+            enter_new_line: Cell::new(false),
+            used_emoji: RefCell::default(),
             loaded: Cell::new(false),
             open: RefCell::new(None),
             viewing: RefCell::default(),
@@ -839,6 +846,17 @@ impl Window {
             let bus = bus.clone();
             let hide = run(async move { DaemonProxy::new(&bus).await?.hide_images().await }).await;
             self.hide_images.set(hide.unwrap_or(false));
+        }
+        {
+            let bus = bus.clone();
+            let new_line =
+                run(async move { DaemonProxy::new(&bus).await?.enter_new_line().await }).await;
+            self.enter_new_line.set(new_line.unwrap_or(false));
+        }
+        {
+            let bus = bus.clone();
+            let used = run(async move { DaemonProxy::new(&bus).await?.used_emoji().await }).await;
+            self.used_emoji.replace(used.unwrap_or_default());
         }
         self.watch_objects(bus.clone());
         self.load_conversations(&bus).await;

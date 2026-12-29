@@ -37,6 +37,11 @@ const TO_NEWEST_INTO: i32 = 8;
 /// button's middle, its width taking it rightward, and off the window's
 /// edge.
 fn place_count(count: &gtk::Label, button: &gtk::Button) {
+    // Hidden, it measures nothing, and its own margin would be counted
+    // again each time.
+    if !count.is_visible() {
+        return;
+    }
     // What they ask for includes their margins.
     let width = |w: &gtk::Widget| {
         w.measure(gtk::Orientation::Horizontal, -1).1 - w.margin_start() - w.margin_end()
@@ -51,7 +56,7 @@ const ACTIONS: i32 = 5;
 /// How wide the conversation is with this much room: all of it up to 800
 /// pixels, and in a wider window two thirds of it, in the middle (as Spoon
 /// has it).
-fn content_width(room: i32) -> i32 {
+pub fn content_width(room: i32) -> i32 {
     const FULL_WIDTH: i32 = 800;
     room.min((room * 2 / 3).max(FULL_WIDTH))
 }
@@ -438,7 +443,7 @@ impl ChatPage {
         // Photo and video only where there's a camera, audio only with a
         // microphone (filled in below).
         let attach_menu = gtk::gio::Menu::new();
-        fill_attach_menu(&attach_menu, false, false);
+        fill_attach_menu(&attach_menu, (false, false, true));
         let attach = gtk::MenuButton::builder()
             .icon_name("list-add-symbolic")
             .tooltip_text(gettext("Add"))
@@ -617,16 +622,11 @@ impl ChatPage {
         // the panel all take as much of it as Spoon's do.
         let ruler = gtk::DrawingArea::builder().hexpand(true).build();
         body.append(&ruler);
-        body.append(&content);
-        // Emoji to choose from, over the box.
-        let panel = crate::panel::Panel::new();
+        // Emoji to choose from, sliding up over the conversation.
+        let panel = crate::panel::Panel::new(&content);
+        body.append(&panel.widget);
         {
-            let clamps = [
-                history_clamp,
-                composer_clamp,
-                results_clamp,
-                panel.clamp.clone(),
-            ];
+            let clamps = [history_clamp, composer_clamp, results_clamp];
             let clamps = Rc::new(clamps);
             ruler.connect_resize(move |_, width, _| {
                 let clamps = clamps.clone();
@@ -642,7 +642,6 @@ impl ChatPage {
                 });
             });
         }
-        body.append(&panel.widget);
         body.append(&composer);
         body.append(&removed_bar);
         view.set_content(Some(&body));
@@ -872,10 +871,14 @@ impl ChatPage {
             false
         });
         this.page.add_controller(drop);
-        entry.connect_activate({
-            let do_send = do_send.clone();
-            move || do_send()
-        });
+        let weak = Rc::downgrade(&this);
+        entry.connect_activate(
+            move || weak.upgrade().is_some_and(|this| this.enter_new_line()),
+            {
+                let do_send = do_send.clone();
+                move || do_send()
+            },
+        );
         send.connect_clicked(move |_| do_send());
 
         this.install_attach_actions();
@@ -884,15 +887,18 @@ impl ChatPage {
         // meanwhile). Audio stays when it can't be told.
         {
             let menu = attach_menu.clone();
-            let shown: Rc<Cell<(bool, bool)>> = Rc::new(Cell::new((false, false)));
+            let shown: Rc<Cell<(bool, bool, bool)>> = Rc::new(Cell::new((false, false, true)));
+            let weak = Rc::downgrade(&this);
             let check = move || {
                 let (menu, shown) = (menu.clone(), shown.clone());
+                let sends = !weak.upgrade().is_some_and(|this| this.enter_new_line());
                 glib::spawn_future_local(async move {
                     let camera = capture::has_camera().await;
                     let microphone = capture::has_microphone().await != Some(false);
-                    if shown.get() != (camera, microphone) {
-                        shown.set((camera, microphone));
-                        fill_attach_menu(&menu, camera, microphone);
+                    let now = (camera, microphone, sends);
+                    if shown.get() != now {
+                        shown.set(now);
+                        fill_attach_menu(&menu, now);
                     }
                 });
             };
@@ -2534,10 +2540,7 @@ impl ChatPage {
         let (weak, id) = (Rc::downgrade(self), text(m, "id"));
         dots.connect_clicked(move |b| {
             if let Some(this) = weak.upgrade() {
-                // The whole message's menu, but Quote takes the text
-                // selected in it, if any.
-                let selected = b.parent().and_then(|line| selected_text(&line));
-                this.menu(b.upcast_ref(), &id, outgoing, None, Menu::Whole(selected));
+                this.menu(b.upcast_ref(), &id, outgoing, None);
             }
         });
         if outgoing {
@@ -2558,6 +2561,7 @@ impl ChatPage {
         let slot = gtk::Box::builder()
             .width_request(crate::readers::SIZE)
             .valign(gtk::Align::End)
+            .css_classes(["readers-place"])
             .build();
         line.set_hexpand(true);
         let all = gtk::Box::builder().spacing(4).build();
@@ -2837,7 +2841,9 @@ impl ChatPage {
                     .use_markup(markup)
                     .wrap(true)
                     .wrap_mode(gtk::pango::WrapMode::WordChar)
-                    .selectable(!dimmed)
+                    // A drag on the conversation always scrolls: text is
+                    // selected from the menu's Select instead (as phones do).
+                    .selectable(false)
                     .xalign(0.0)
                     .build()
             };
@@ -3406,7 +3412,25 @@ impl ChatPage {
             .into_iter()
             .filter_map(|n| group.lookup_action(n)?.downcast().ok())
             .collect();
-        add("emoji", |this| this.show_panel());
+        add("emoji", |this| {
+            let weak = Rc::downgrade(this);
+            // Once the menu has closed, which gives the focus back to the +.
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.show_panel();
+                }
+            });
+        });
+        add("new-line", |this| {
+            let weak = Rc::downgrade(this);
+            // Once the menu has closed.
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.add_text("\n");
+                    this.entry.grab_focus();
+                }
+            });
+        });
         for (name, _, kind) in crate::format::all() {
             let action = gtk::gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(self);
@@ -3471,6 +3495,13 @@ impl ChatPage {
 
     /// All emoji, over the box; one chosen goes in where the cursor is, or
     /// at the end if it was never put in the box.
+    /// The Enter Key preference.
+    fn enter_new_line(&self) -> bool {
+        self.window()
+            .and_then(|w| w.upgrade())
+            .is_some_and(|w| w.enter_new_line.get())
+    }
+
     /// Whether the next message goes as a spoiler.
     fn spoiler_on(&self) -> bool {
         self.spoiler.state().and_then(|s| s.get::<bool>()) == Some(true)
@@ -3502,9 +3533,38 @@ impl ChatPage {
 
     fn show_panel(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.panel.open(move |emoji| {
+        self.panel.set_used(self.used_emoji());
+        self.panel.open(true, move |emoji| {
             if let Some(this) = weak.upgrade() {
                 this.add_text(emoji);
+                this.count_emoji(emoji);
+            }
+        });
+    }
+
+    /// The emoji used most on this device, the most first.
+    fn used_emoji(&self) -> Vec<String> {
+        let window = self.window.upgrade();
+        window.map_or_else(Vec::new, |w| w.used_emoji.borrow().clone())
+    }
+
+    /// One more use of `emoji`, for those used most.
+    fn count_emoji(&self, emoji: &str) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let (weak, emoji) = (Rc::downgrade(&window), emoji.to_owned());
+        glib::spawn_future_local(async move {
+            let Ok(bus) = client::bus().await else { return };
+            let used = run(async move {
+                piopio_dbus::DaemonProxy::new(&bus)
+                    .await?
+                    .count_emoji(&emoji)
+                    .await
+            })
+            .await;
+            if let (Ok(used), Some(window)) = (used, weak.upgrade()) {
+                window.used_emoji.replace(used);
             }
         });
     }
@@ -3745,49 +3805,38 @@ impl ChatPage {
             .collect()
     }
 
-    /// Right-click and long-press open the message's menu: for the text
-    /// selected in it, if any, otherwise for the whole message.
+    /// Right-click and long-press open the message's menu. Its text isn't
+    /// selectable (Select in the menu is for that), so nothing in it takes
+    /// a press first.
     fn attach_menu(self: &Rc<Self>, bubble: &gtk::Box, id: &str, outgoing: bool) {
         let open = {
             let weak = Rc::downgrade(self);
             let bubble = bubble.clone();
             let id = id.to_owned();
-            move |x: f64, y: f64, selected: Option<(gtk::Label, String)>| {
+            move |x: f64, y: f64| {
                 if let Some(this) = weak.upgrade() {
-                    let scope = match selected {
-                        Some(selected) => Menu::Selection(selected),
-                        None => Menu::Whole(None),
-                    };
-                    this.menu(bubble.upcast_ref(), &id, outgoing, Some((x, y)), scope);
+                    this.menu(bubble.upcast_ref(), &id, outgoing, Some((x, y)));
                 }
             }
         };
-        // Captured before the text's own menu (the body is selectable).
         let click = gtk::GestureClick::builder()
             .button(gdk::BUTTON_SECONDARY)
             .propagation_phase(gtk::PropagationPhase::Capture)
             .build();
-        let (open2, b) = (open.clone(), bubble.clone());
+        let open2 = open.clone();
         click.connect_pressed(move |g, _, x, y| {
             g.set_state(gtk::EventSequenceState::Claimed);
-            open2(x, y, selected_text(b.upcast_ref()));
+            open2(x, y);
         });
         bubble.add_controller(click);
         let press = gtk::GestureLongPress::builder()
             .propagation_phase(gtk::PropagationPhase::Capture)
             .build();
-        let (open2, b) = (open.clone(), bubble.clone());
         press.connect_pressed(move |g, x, y| {
-            // With text selected, the text takes the press for itself and
-            // this never fires: the watch below opens the menu instead.
-            if selected_text(b.upcast_ref()).is_some() {
-                return;
-            }
             g.set_state(gtk::EventSequenceState::Claimed);
-            open2(x, y, None);
+            open(x, y);
         });
         bubble.add_controller(press);
-        long_press_on_selection(bubble, open);
     }
 
     /// The message's menu: reactions, Reply and Copy, and for our own
@@ -3799,7 +3848,6 @@ impl ChatPage {
         id: &str,
         outgoing: bool,
         at: Option<(f64, f64)>,
-        scope: Menu,
     ) {
         let popover = gtk::Popover::builder()
             .css_classes(["message-menu"])
@@ -3831,16 +3879,20 @@ impl ChatPage {
         // For selected text, only what applies to that text.
         // Put out of a group chat, nothing more can be sent there.
         let out = self.out.get();
-        let can_react =
-            !out && matches!(scope, Menu::Whole(_)) && self.peer_supports("urn:xmpp:reactions:0");
+        let can_react = !out && self.peer_supports("urn:xmpp:reactions:0");
         let can_edit = !out && self.peer_supports("urn:xmpp:message-correct:0");
         let can_retract = !out
             && (self.peer_supports("urn:xmpp:message-retract:1")
                 || self.peer_supports("urn:xmpp:message-retract:0"));
-        let emojis = gtk::Box::builder().spacing(2).visible(can_react).build();
-        for emoji in QUICK_REACTIONS {
+        let emojis = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .visible(can_react)
+            .build();
+        let line = || gtk::Box::builder().spacing(2).homogeneous(true).build();
+        let quick = |emoji: String| {
             let b = gtk::Button::builder()
-                .label(*emoji)
+                .label(&emoji)
                 .tooltip_text(gettext("React"))
                 .css_classes(["flat", "circular"])
                 .build();
@@ -3848,11 +3900,37 @@ impl ChatPage {
             b.connect_clicked(move |_| {
                 p.popdown();
                 if let Some(this) = weak.upgrade() {
-                    this.toggle_reaction(&id, emoji);
+                    this.toggle_reaction(&id, &emoji);
                 }
             });
-            emojis.append(&b);
+            b
+        };
+        let first = line();
+        for emoji in QUICK_REACTIONS {
+            first.append(&quick((*emoji).to_owned()));
         }
+        emojis.append(&first);
+        // Below, those used most here, and at its end all others.
+        let bare = |e: &str| e.trim_end_matches('\u{fe0f}').to_owned();
+        let liked: Vec<String> = self
+            .panel
+            .known(&self.used_emoji())
+            .into_iter()
+            .map(|e| e.as_str().to_owned())
+            .filter(|e| !QUICK_REACTIONS.iter().any(|q| bare(q) == bare(e)))
+            .take(QUICK_REACTIONS.len() - 1)
+            .collect();
+        let second = (!liked.is_empty()).then(|| {
+            let second = line();
+            for emoji in &liked {
+                second.append(&quick(emoji.clone()));
+            }
+            for _ in liked.len()..QUICK_REACTIONS.len() - 1 {
+                second.append(&gtk::Box::new(gtk::Orientation::Horizontal, 0));
+            }
+            emojis.append(&second);
+            second
+        });
         // Any other emoji, from the panel over the box (as in Spoon).
         let more = gtk::Button::builder()
             .icon_name("list-add-symbolic")
@@ -3869,7 +3947,8 @@ impl ChatPage {
                 glib::idle_add_local_once(move || {
                     let Some(this) = weak.upgrade() else { return };
                     let (weak, id) = (weak.clone(), id.clone());
-                    this.panel.open(move |emoji| {
+                    this.panel.set_used(this.used_emoji());
+                    this.panel.open(false, move |emoji| {
                         if let Some(this) = weak.upgrade() {
                             this.panel.close();
                             // Chosen here, it's added, never taken back.
@@ -3887,7 +3966,7 @@ impl ChatPage {
                 });
             });
         }
-        emojis.append(&more);
+        second.as_ref().unwrap_or(&first).append(&more);
         content.append(&emojis);
 
         // What can be done with it: an icon each, with a word under it (a
@@ -3935,38 +4014,6 @@ impl ChatPage {
                 content.append(&grid);
             }
         };
-        // Quoting selected text; done with the selection once it's used.
-        let quote_selection = |(label, selected): (gtk::Label, String)| -> MenuAction {
-            Box::new(move |this| {
-                label.select_region(0, 0);
-                this.quote(&selected);
-            })
-        };
-        let whole_selected = match scope {
-            Menu::Selection((label, selected)) => {
-                if !out {
-                    add(
-                        "quotation-symbolic",
-                        gettext("Quote"),
-                        String::new(),
-                        quote_selection((label.clone(), selected.clone())),
-                    );
-                }
-                add(
-                    "edit-copy-symbolic",
-                    gettext("Copy"),
-                    gettext("Copy Selected Text"),
-                    Box::new(move |this| {
-                        label.select_region(0, 0);
-                        this.entry.clipboard().set_text(&selected);
-                    }),
-                );
-                finish(&content);
-                self.show_menu(&popover, &content);
-                return;
-            }
-            Menu::Whole(selected) => selected,
-        };
         if !out {
             let reply_id = id.to_owned();
             add(
@@ -3988,13 +4035,6 @@ impl ChatPage {
             .filter(|b| !b.trim().is_empty());
         if out {
             // Quoting goes into the box, which is gone.
-        } else if let Some(selected) = whole_selected {
-            add(
-                "quotation-symbolic",
-                gettext("Quote"),
-                String::new(),
-                quote_selection(selected),
-            );
         } else if let Some(body) = body.clone() {
             add(
                 "quotation-symbolic",
@@ -4025,11 +4065,18 @@ impl ChatPage {
                 );
             }
             (None, Some(body)) if !has_file => {
+                let all = body.clone();
                 add(
                     "edit-copy-symbolic",
                     gettext("Copy"),
                     gettext("Copy Text"),
-                    Box::new(move |this| this.entry.clipboard().set_text(&body)),
+                    Box::new(move |this| this.entry.clipboard().set_text(&all)),
+                );
+                add(
+                    "edit-select-all-symbolic",
+                    gettext("Select"),
+                    gettext("Select Text"),
+                    Box::new(move |this| this.select_text(&body)),
                 );
             }
             _ => {}
@@ -4110,21 +4157,9 @@ impl ChatPage {
 
     /// Shows a downloaded picture on its own, with Save and Copy.
     fn view_picture(self: &Rc<Self>, path: &str, name: &str) {
-        let (weak, p, n) = (Rc::downgrade(self), path.to_owned(), name.to_owned());
-        let save: Box<dyn Fn()> = Box::new(move || {
-            if let Some(this) = weak.upgrade() {
-                this.save_file(&p, &n);
-            }
-        });
-        let (weak, p) = (Rc::downgrade(self), path.to_owned());
-        let copy: Box<dyn Fn()> = Box::new(move || {
-            if let Some(this) = weak.upgrade() {
-                this.copy_image(&p);
-            }
-        });
         let actions = crate::viewer::Actions {
-            save: Some(save),
-            copy: Some(copy),
+            save: true,
+            copy: true,
         };
         crate::viewer::show(&self.page, name, std::path::Path::new(path), actions);
     }
@@ -4228,6 +4263,91 @@ impl ChatPage {
 
     /// Puts `quoted` in the box as a quote ("> " before each line) of the
     /// writer's own, to edit freely, with the cursor on the line after it.
+    /// The message's text on its own, to select some of it, with a finger
+    /// too, and copy or quote that.
+    fn select_text(self: &Rc<Self>, body: &str) {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text(body);
+        let view = gtk::TextView::builder()
+            .buffer(&buffer)
+            .editable(false)
+            .cursor_visible(false)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .top_margin(12)
+            .bottom_margin(12)
+            .left_margin(12)
+            .right_margin(12)
+            .css_classes(["select-text"])
+            .build();
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(480)
+            .child(&view)
+            .build();
+        let copy = gtk::Button::builder()
+            .icon_name("edit-copy-symbolic")
+            .tooltip_text(gettext("Copy Selected Text"))
+            .build();
+        let quote = gtk::Button::builder()
+            .icon_name("quotation-symbolic")
+            .tooltip_text(gettext("Quote Selected Text"))
+            .visible(!self.out.get())
+            .build();
+        let header = adw::HeaderBar::new();
+        header.pack_start(&copy);
+        header.pack_start(&quote);
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        toolbar.set_content(Some(&scrolled));
+        let dialog = adw::Dialog::builder()
+            .title(gettext("Select Text"))
+            .content_width(480)
+            .child(&toolbar)
+            .build();
+        let selected = {
+            let buffer = buffer.clone();
+            move || {
+                buffer
+                    .selection_bounds()
+                    .map(|(a, b)| buffer.text(&a, &b, false).to_string())
+                    .filter(|t| !t.is_empty())
+            }
+        };
+        // Only what's selected: all of it at first.
+        let update = {
+            let (copy, quote, selected) = (copy.clone(), quote.clone(), selected.clone());
+            move || {
+                let some = selected().is_some();
+                copy.set_sensitive(some);
+                quote.set_sensitive(some);
+            }
+        };
+        buffer.connect_has_selection_notify(move |_| update());
+        let (start, end) = buffer.bounds();
+        buffer.select_range(&start, &end);
+        {
+            let (selected, view, d) = (selected.clone(), view.clone(), dialog.clone());
+            copy.connect_clicked(move |_| {
+                if let Some(text) = selected() {
+                    view.clipboard().set_text(&text);
+                    d.close();
+                }
+            });
+        }
+        {
+            let (weak, d) = (Rc::downgrade(self), dialog.clone());
+            quote.connect_clicked(move |_| {
+                if let (Some(text), Some(this)) = (selected(), weak.upgrade()) {
+                    d.close();
+                    this.quote(&text);
+                }
+            });
+        }
+        dialog.present(Some(&self.page));
+        view.grab_focus();
+    }
+
     fn quote(self: &Rc<Self>, quoted: &str) {
         let quote: String = quoted
             .trim_end()
@@ -4274,6 +4394,7 @@ impl ChatPage {
             mine.remove(i);
         } else {
             mine.push(emoji.to_owned());
+            self.count_emoji(emoji);
         }
         let (proxy, id) = (self.proxy.clone(), id.to_owned());
         let window = self.window.clone();
@@ -4545,6 +4666,11 @@ impl ChatPage {
     /// On a phone the box grows less before it scrolls.
     pub fn set_narrow(&self, narrow: bool) {
         self.entry.set_narrow(narrow);
+        if narrow {
+            self.messages.add_css_class("narrow");
+        } else {
+            self.messages.remove_css_class("narrow");
+        }
         self.call_bars.widget.set_visible(narrow);
     }
 
@@ -4630,6 +4756,10 @@ impl ChatPage {
         let editing = matches!(mode, Mode::Edit(_));
         if body.trim().is_empty() && (editing || self.tray.is_empty()) {
             return;
+        }
+        // Done with the emoji for this one; one chosen to react stays.
+        if self.panel.is_for_writing() {
+            self.panel.close();
         }
         // Files first, each a message of its own, then the text.
         let (files, compress) = if editing {
@@ -4775,7 +4905,7 @@ fn location_card(place: &crate::styling::Geo, link: &str) -> gtk::Widget {
         &gtk::Label::builder()
             .label(&detail)
             .xalign(0.0)
-            .selectable(true)
+            .selectable(false)
             .css_classes(["caption", "dim-label"])
             .build(),
     );
@@ -4839,105 +4969,6 @@ fn quote_tree(
     }
 }
 
-/// The text selected within `widget` (a message's bubble or row), if any,
-/// and the label it's in.
-fn selected_text(widget: &gtk::Widget) -> Option<(gtk::Label, String)> {
-    if let Some(label) = widget.downcast_ref::<gtk::Label>()
-        && let Some((start, end)) = label.selection_bounds()
-    {
-        let (start, end) = (start.min(end) as usize, start.max(end) as usize);
-        let text: String = label.text().chars().skip(start).take(end - start).collect();
-        if !text.trim().is_empty() {
-            return Some((label.clone(), text));
-        }
-    }
-    let mut child = widget.first_child();
-    while let Some(c) = child {
-        if let Some(found) = selected_text(&c) {
-            return Some(found);
-        }
-        child = c.next_sibling();
-    }
-    None
-}
-
-/// What a message's menu is for.
-enum Menu {
-    /// The whole message; Quote takes the text selected in it, if any.
-    Whole(Option<(gtk::Label, String)>),
-    /// Text selected in it: Quote and Copy only.
-    Selection((gtk::Label, String)),
-}
-
-/// A long press while text is selected in the bubble. The text claims
-/// such a press for itself (to drag the selection), which stops a
-/// GestureLongPress, so this watches the raw events instead.
-fn long_press_on_selection(
-    bubble: &gtk::Box,
-    open: impl Fn(f64, f64, Option<(gtk::Label, String)>) + Clone + 'static,
-) {
-    const DELAY: std::time::Duration = std::time::Duration::from_millis(500);
-    const SLOP: f64 = 12.0;
-    let pending: Rc<RefCell<Option<(glib::SourceId, f64, f64)>>> = Rc::default();
-    let cancel = {
-        let pending = pending.clone();
-        move || {
-            if let Some((timer, _, _)) = pending.borrow_mut().take() {
-                timer.remove();
-            }
-        }
-    };
-    let watch = gtk::EventControllerLegacy::new();
-    watch.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let b = bubble.clone();
-    watch.connect_event(move |_, event| {
-        use gdk::EventType as E;
-        let point = || {
-            let (x, y) = event.position()?;
-            let native = b.native()?;
-            let (sx, sy) = native.surface_transform();
-            native.compute_point(
-                &b,
-                &gtk::graphene::Point::new((x - sx) as f32, (y - sy) as f32),
-            )
-        };
-        match event.event_type() {
-            E::TouchBegin | E::ButtonPress => {
-                cancel();
-                let primary = event
-                    .downcast_ref::<gdk::ButtonEvent>()
-                    .is_none_or(|e| e.button() == gdk::BUTTON_PRIMARY);
-                let (Some(selected), Some(p), true) =
-                    (selected_text(b.upcast_ref()), point(), primary)
-                else {
-                    return glib::Propagation::Proceed;
-                };
-                let (x, y) = (p.x() as f64, p.y() as f64);
-                let (open, pending2) = (open.clone(), pending.clone());
-                let timer = glib::timeout_add_local_once(DELAY, move || {
-                    pending2.borrow_mut().take();
-                    open(x, y, Some(selected));
-                });
-                *pending.borrow_mut() = Some((timer, x, y));
-            }
-            E::TouchUpdate | E::MotionNotify => {
-                let start = pending.borrow().as_ref().map(|(_, x, y)| (*x, *y));
-                let moved = match (start, point()) {
-                    (Some((x, y)), Some(p)) => (p.x() as f64 - x).hypot(p.y() as f64 - y) > SLOP,
-                    _ => false,
-                };
-                if moved {
-                    cancel();
-                }
-            }
-            E::TouchEnd | E::TouchCancel | E::ButtonRelease | E::GrabBroken => cancel(),
-            _ => {}
-        }
-        glib::Propagation::Proceed
-    });
-    bubble.add_controller(watch);
-}
-
 /// What a spoiler shows until it's opened: that it is one, what it's
 /// about if it says, and that it opens.
 fn spoiler_cover(hint: &str) -> gtk::Button {
@@ -4978,10 +5009,16 @@ pub fn spoiler_line(hint: &str) -> String {
 
 /// The share menu: a file always, a photo and video with a camera, audio
 /// with a microphone, and where you are.
-fn fill_attach_menu(menu: &gtk::gio::Menu, camera: bool, microphone: bool) {
+/// What the + offers: whether there's a camera and a microphone, and
+/// whether Enter sends.
+fn fill_attach_menu(menu: &gtk::gio::Menu, (camera, microphone, sends): (bool, bool, bool)) {
     menu.remove_all();
     menu.append(Some(&gettext("Choose _File…")), Some("attach.file"));
     menu.append(Some(&gettext("_Emoji…")), Some("attach.emoji"));
+    if sends {
+        // For keyboards on the screen, which have no Shift+Enter.
+        menu.append(Some(&gettext("_New Line")), Some("attach.new-line"));
+    }
     let kinds = gtk::gio::Menu::new();
     for (action, label, _) in crate::format::all() {
         // Shown as written: an underscore here is no mnemonic.
@@ -5386,8 +5423,8 @@ impl Composer {
         self.view.buffer().connect_changed(move |_| f(&this.text()));
     }
 
-    /// Enter (without Shift) sends.
-    fn connect_activate(&self, f: impl Fn() + 'static) {
+    /// Enter (without Shift) sends, or only with Ctrl if `new_line`.
+    fn connect_activate(&self, new_line: impl Fn() -> bool + 'static, f: impl Fn() + 'static) {
         let keys = gtk::EventControllerKey::builder()
             .propagation_phase(gtk::PropagationPhase::Capture)
             .build();
@@ -5397,7 +5434,9 @@ impl Composer {
                 return glib::Propagation::Stop;
             }
             let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
-            if enter && !state.contains(gdk::ModifierType::SHIFT_MASK) {
+            let sends = !state.contains(gdk::ModifierType::SHIFT_MASK)
+                && (state.contains(gdk::ModifierType::CONTROL_MASK) || !new_line());
+            if enter && sends {
                 f();
                 return glib::Propagation::Stop;
             }

@@ -177,9 +177,12 @@ impl Viewer {
 }
 
 /// What can be done with the picture from the viewer's header.
+/// What can be done with what's shown, beside looking.
 pub struct Actions {
-    pub save: Option<Box<dyn Fn()>>,
-    pub copy: Option<Box<dyn Fn()>>,
+    /// Save it elsewhere, by its name.
+    pub save: bool,
+    /// Put the picture itself on the clipboard.
+    pub copy: bool,
 }
 
 /// A picture file as a texture. GTK reads PNG and JPEG itself; others, in
@@ -258,9 +261,67 @@ fn decode_here(bytes: &[u8]) -> Option<gdk::Texture> {
     Some(texture.upcast())
 }
 
-/// Shows the picture at `path` over `parent`'s window: as a dialog where
-/// there's room, and on a narrow screen as a page that fills the window,
-/// which a dialog never does (as in Spoon).
+/// The window for what's looked at, where there's room for one: always
+/// the same one, made when first needed. What it shows is kept with it, for
+/// the gestures.
+struct Shown {
+    window: adw::Window,
+    toasts: adw::ToastOverlay,
+    viewer: RefCell<Option<Rc<Viewer>>>,
+}
+
+thread_local! {
+    static SHOWN: RefCell<Option<Rc<Shown>>> = const { RefCell::new(None) };
+}
+
+impl Shown {
+    fn get(main: Option<gtk::Window>) -> Rc<Self> {
+        if let Some(shown) = SHOWN.with_borrow(Clone::clone) {
+            return shown;
+        }
+        let toasts = adw::ToastOverlay::new();
+        let window = adw::Window::builder()
+            .default_width(1000)
+            .default_height(800)
+            .width_request(360)
+            .height_request(294)
+            .content(&toasts)
+            .css_classes(["viewer"])
+            .build();
+        if let Some(main) = &main {
+            window.set_application(main.application().as_ref());
+            // It isn't there without the other.
+            let weak = window.downgrade();
+            main.connect_destroy(move |_| {
+                if let Some(window) = weak.upgrade() {
+                    window.destroy();
+                }
+            });
+        }
+        let keys = gtk::ShortcutController::new();
+        keys.set_scope(gtk::ShortcutScope::Global);
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Escape"),
+            Some(gtk::NamedAction::new("window.close")),
+        ));
+        window.add_controller(keys);
+        window.connect_destroy(|_| {
+            SHOWN.with_borrow_mut(|s| s.take());
+        });
+        let shown = Rc::new(Self {
+            window,
+            toasts,
+            viewer: RefCell::default(),
+        });
+        SHOWN.with_borrow_mut(|s| *s = Some(shown.clone()));
+        shown
+    }
+}
+
+/// Shows the picture at `path`: in a window of its own, always the same one,
+/// or on a narrow screen as a page that fills the window there is (as in
+/// Spoon). Saving and copying work on their own, whatever the chat does
+/// meanwhile.
 pub fn show(parent: &impl IsA<gtk::Widget>, name: &str, path: &Path, actions: Actions) {
     let picture = if crate::animation::is_animated(path) {
         crate::animation::looping(path)
@@ -278,28 +339,30 @@ pub fn show(parent: &impl IsA<gtk::Widget>, name: &str, path: &Path, actions: Ac
     };
     let viewer = Viewer::new(picture);
     let header = adw::HeaderBar::new();
-    if let Some(save) = actions.save {
+    if actions.save {
         let button = gtk::Button::builder()
             .icon_name("floppy-symbolic")
             .tooltip_text(gettext("Save As…"))
             .build();
-        button.connect_clicked(move |_| save());
+        let (path, name) = (path.to_owned(), name.to_owned());
+        button.connect_clicked(move |b| save(b, &path, &name));
         header.pack_start(&button);
     }
-    if let Some(copy) = actions.copy {
+    if actions.copy {
         let button = gtk::Button::builder()
             .icon_name("edit-copy-symbolic")
             .tooltip_text(gettext("Copy Image"))
             .build();
-        button.connect_clicked(move |_| copy());
+        let path = path.to_owned();
+        button.connect_clicked(move |b| copy(b, &path));
         header.pack_start(&button);
     }
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&viewer.scroll));
-    // What the gestures are about has to last as long as it's shown.
-    let keep = RefCell::new(Some(viewer));
     if let Some(pages) = narrow_pages(parent.upcast_ref()) {
+        // What the gestures are about has to last as long as it's shown.
+        let keep = RefCell::new(Some(viewer));
         let page = adw::NavigationPage::builder()
             .title(name)
             .child(&view)
@@ -311,17 +374,70 @@ pub fn show(parent: &impl IsA<gtk::Widget>, name: &str, path: &Path, actions: Ac
         pages.push(&page);
         return;
     }
-    let dialog = adw::Dialog::builder()
-        .title(name)
-        .content_width(1000)
-        .content_height(800)
-        .child(&view)
-        .css_classes(["viewer"])
+    let main = parent.root().and_downcast::<gtk::Window>();
+    let shown = Shown::get(main);
+    shown.viewer.replace(Some(viewer));
+    shown.window.set_title(Some(name));
+    shown.toasts.set_child(Some(&view));
+    shown.window.present();
+}
+
+/// Says something in the window `widget` is in.
+fn toast(widget: &impl IsA<gtk::Widget>, text: &str) {
+    let mut at = widget.parent();
+    while let Some(w) = at {
+        if let Some(toasts) = w.downcast_ref::<adw::ToastOverlay>() {
+            toasts.add_toast(adw::Toast::new(text));
+            return;
+        }
+        at = w.parent();
+    }
+}
+
+/// Asks where to save the file at `path`, and copies it there.
+fn save(button: &gtk::Button, path: &Path, name: &str) {
+    let dialog = gtk::FileDialog::builder()
+        .title(gettext("Save File"))
+        .modal(true)
+        .initial_name(name)
         .build();
-    dialog.present(Some(parent));
-    dialog.connect_closed(move |_| {
-        keep.take();
+    let source = gtk::gio::File::for_path(path);
+    let over = button.root().and_downcast::<gtk::Window>();
+    let button = button.downgrade();
+    dialog.save(over.as_ref(), gtk::gio::Cancellable::NONE, move |chosen| {
+        let Ok(dest) = chosen else { return };
+        glib::spawn_future_local(async move {
+            let copied = source
+                .copy_future(
+                    &dest,
+                    gtk::gio::FileCopyFlags::OVERWRITE,
+                    glib::Priority::DEFAULT,
+                )
+                .0
+                .await;
+            let Some(button) = button.upgrade() else {
+                return;
+            };
+            match copied {
+                Ok(()) => toast(&button, &gettext("Saved")),
+                Err(e) => toast(
+                    &button,
+                    &crate::i18n::fill(
+                        &gettext("Couldn’t save the file: {error}"),
+                        &[("error", e.message())],
+                    ),
+                ),
+            }
+        });
     });
+}
+
+/// Puts the picture itself on the clipboard (the first frame, if it moves).
+fn copy(button: &gtk::Button, path: &Path) {
+    match texture(path) {
+        Some(texture) => button.clipboard().set_texture(&texture),
+        None => toast(button, &gettext("Couldn’t copy the picture")),
+    }
 }
 
 /// The window's pages, on a narrow screen (where the chat list and a chat

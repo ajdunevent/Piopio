@@ -61,6 +61,20 @@
   </screenshots>
 
   <releases>
+    <release version="0.6.0" date="2026-12-29">
+      <description>
+        <p>Smoother on touchscreens, and quicker to react.</p>
+        <ul>
+          <li>Dragging on a message always scrolls the conversation, and a long press always opens the message’s menu</li>
+          <li>Select in a message’s menu opens its text to copy or quote part of it</li>
+          <li>The emoji you use most come first in the emoji panel and in a second row of reactions</li>
+          <li>The emoji panel slides in smoothly and closes when the message it was opened for is sent</li>
+          <li>A new Enter Key preference: Enter can start a new line, with Ctrl+Enter sending</li>
+          <li>On a computer, pictures open in a window of their own</li>
+          <li>A larger button to the newest messages, and read markers that stay clear of the scrollbar</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-28">
       <description>
         <p>Spoilers, and help with formatting.</p>

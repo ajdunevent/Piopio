@@ -585,8 +585,8 @@ impl Tray {
                 let (path, name) = (h.file.path.clone(), h.file.name.clone());
                 look.connect_clicked(move |b| {
                     let none = crate::viewer::Actions {
-                        save: None,
-                        copy: None,
+                        save: false,
+                        copy: false,
                     };
                     crate::viewer::show(b, &name, &path, none);
                 });

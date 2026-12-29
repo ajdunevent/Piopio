@@ -4,11 +4,30 @@
 //! large a received file is fetched without asking.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::store::Store;
 
 static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
+
+/// How many emoji are remembered as used, at most.
+const USED: usize = 60;
+
+/// The same with or without being asked to be in color.
+fn bare(emoji: &str) -> &str {
+    emoji.trim_end_matches('\u{fe0f}')
+}
+
+/// Counts `emoji` once more in `all` (the most used first; of those used
+/// as often, the last used first).
+fn count(all: &mut Vec<(String, u64)>, emoji: &str) {
+    let before = all.iter().position(|(e, _)| bare(e) == bare(emoji));
+    let total = before.map_or(0, |i| all.remove(i).1) + 1;
+    all.insert(0, (emoji.to_owned(), total));
+    // Stable: the last used stays ahead of those as often used.
+    all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    all.truncate(USED);
+}
 
 /// Received files up to this many MB are fetched without asking, unless
 /// changed.
@@ -20,8 +39,12 @@ pub struct Settings {
     run_in_background: AtomicBool,
     warn_on_quit: AtomicBool,
     hide_images: AtomicBool,
+    enter_new_line: AtomicBool,
     compress_images: AtomicBool,
     auto_download_mb: AtomicU32,
+    /// Emoji used in messages and reactions, and how often: on this device
+    /// only, as XMPP has no place for them on the server.
+    used_emoji: Mutex<Vec<(String, u64)>>,
 }
 
 /// The settings, once [`load`] has run.
@@ -41,6 +64,16 @@ pub async fn load(store: Store) -> Arc<Settings> {
         hide_images: AtomicBool::new(
             store.setting("hide-images").await.ok().flatten().as_deref() == Some("true"),
         ),
+        // Enter sends unless chosen.
+        enter_new_line: AtomicBool::new(
+            store
+                .setting("enter-new-line")
+                .await
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("true"),
+        ),
         compress_images: AtomicBool::new(flag(
             store.setting("compress-images").await.ok().flatten(),
         )),
@@ -52,6 +85,15 @@ pub async fn load(store: Store) -> Arc<Settings> {
                 .flatten()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(AUTO_DOWNLOAD_MB),
+        ),
+        used_emoji: Mutex::new(
+            store
+                .setting("used-emoji")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default(),
         ),
         store,
     });
@@ -80,6 +122,36 @@ impl Settings {
     pub async fn set_hide_images(&self, on: bool) {
         self.hide_images.store(on, Ordering::SeqCst);
         let _ = self.store.set_setting("hide-images", on.to_string()).await;
+    }
+
+    /// The emoji used most, the most first.
+    pub fn used_emoji(&self) -> Vec<String> {
+        let all = self.used_emoji.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().map(|(e, _)| e.clone()).collect()
+    }
+
+    /// Counts one more use of `emoji`; the most used then.
+    pub async fn count_emoji(&self, emoji: &str) -> Vec<String> {
+        let saved = {
+            let mut all = self.used_emoji.lock().unwrap_or_else(|e| e.into_inner());
+            count(&mut all, emoji);
+            serde_json::to_string(&*all).unwrap_or_default()
+        };
+        let _ = self.store.set_setting("used-emoji", saved).await;
+        self.used_emoji()
+    }
+
+    /// Whether Enter starts a new line, sending only with Ctrl.
+    pub fn enter_new_line(&self) -> bool {
+        self.enter_new_line.load(Ordering::SeqCst)
+    }
+
+    pub async fn set_enter_new_line(&self, on: bool) {
+        self.enter_new_line.store(on, Ordering::SeqCst);
+        let _ = self
+            .store
+            .set_setting("enter-new-line", on.to_string())
+            .await;
     }
 
     /// Received files up to this many MB are fetched without asking; 0
@@ -127,5 +199,20 @@ impl Settings {
             .store
             .set_setting("run-in-background", on.to_string())
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn most_used_first() {
+        let mut all = Vec::new();
+        for emoji in ["👍", "🎉", "🎉", "❤", "❤\u{fe0f}", "🙂"] {
+            count(&mut all, emoji);
+        }
+        let order: Vec<_> = all.iter().map(|(e, n)| (e.as_str(), *n)).collect();
+        assert_eq!(order, [("❤\u{fe0f}", 2), ("🎉", 2), ("🙂", 1), ("👍", 1)]);
     }
 }

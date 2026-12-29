@@ -95,6 +95,13 @@ pub trait Daemon {
         &self,
     ) -> zbus::Result<Vec<(zbus::zvariant::OwnedObjectPath, Dict, Dict)>>;
 
+    /// The emoji used most in messages and reactions on this device, the
+    /// most first.
+    fn used_emoji(&self) -> zbus::Result<Vec<String>>;
+
+    /// Counts one more use of an emoji; gives the most used then.
+    fn count_emoji(&self, emoji: &str) -> zbus::Result<Vec<String>>;
+
     /// Disconnect everything and exit.
     fn quit(&self) -> zbus::Result<()>;
 
@@ -121,6 +128,12 @@ pub trait Daemon {
     fn hide_images(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_hide_images(&self, on: bool) -> zbus::Result<()>;
+
+    /// Enter starts a new line, and only sends with Ctrl.
+    #[zbus(property)]
+    fn enter_new_line(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_enter_new_line(&self, on: bool) -> zbus::Result<()>;
 
     /// Received files up to this many MB download without asking (0: none).
     #[zbus(property)]
