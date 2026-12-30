@@ -272,6 +272,8 @@ struct Shown {
 
 thread_local! {
     static SHOWN: RefCell<Option<Rc<Shown>>> = const { RefCell::new(None) };
+    /// The main window whose closing closes this one too.
+    static HOOKED: RefCell<glib::WeakRef<gtk::Window>> = RefCell::default();
 }
 
 impl Shown {
@@ -287,19 +289,21 @@ impl Shown {
             .height_request(294)
             .content(&toasts)
             .css_classes(["viewer"])
-            // Kept for next time: once destroyed, a window can't be shown
-            // again, and one that is can't be closed.
-            .hide_on_close(true)
             .build();
         if let Some(main) = &main {
             window.set_application(main.application().as_ref());
-            // It isn't there without the other.
-            main.connect_destroy(|_| {
-                if let Some(shown) = SHOWN.with_borrow_mut(Option::take) {
-                    shown.viewer.take();
-                    shown.window.destroy();
-                }
-            });
+            // It isn't there without the other. On closing, not on destroy:
+            // that only comes once nothing holds a window, and this is held.
+            if HOOKED.with_borrow(|h| h.upgrade().as_ref() != Some(main)) {
+                HOOKED.with_borrow(|h| h.set(Some(main)));
+                main.connect_close_request(|_| {
+                    if let Some(shown) = SHOWN.with_borrow_mut(Option::take) {
+                        shown.viewer.take();
+                        shown.window.destroy();
+                    }
+                    glib::Propagation::Proceed
+                });
+            }
         }
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Global);
@@ -313,13 +317,15 @@ impl Shown {
             toasts,
             viewer: RefCell::default(),
         });
-        // Hidden, it lets go of what it showed (a moving picture stops).
-        let weak = Rc::downgrade(&shown);
-        shown.window.connect_hide(move |_| {
-            if let Some(shown) = weak.upgrade() {
+        // Closed, it's let go of with what it showed (a moving picture
+        // stops), and the next picture gets a new one: a window once
+        // destroyed can't be shown again.
+        shown.window.connect_close_request(|_| {
+            if let Some(shown) = SHOWN.with_borrow_mut(Option::take) {
                 shown.viewer.take();
                 shown.toasts.set_child(gtk::Widget::NONE);
             }
+            glib::Propagation::Proceed
         });
         SHOWN.with_borrow_mut(|s| *s = Some(shown.clone()));
         shown

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Piopio\n"
 "Report-Msgid-Bugs-To: https://dev.dunevent.net/aj/Piopio/issues\n"
-"POT-Creation-Date: 2026-12-29 22:07-0600\n"
+"POT-Creation-Date: 2026-12-29 22:42-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -936,7 +936,7 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4071 crates/piopio/src/viewer.rs:362
+#: crates/piopio/src/chat.rs:4071 crates/piopio/src/viewer.rs:368
 msgid "Copy Image"
 msgstr ""
 
@@ -964,7 +964,7 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4113 crates/piopio/src/viewer.rs:353
+#: crates/piopio/src/chat.rs:4113 crates/piopio/src/viewer.rs:359
 msgid "Save As…"
 msgstr ""
 
@@ -980,19 +980,19 @@ msgstr ""
 msgid "Delete for Everyone"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4182 crates/piopio/src/viewer.rs:447
+#: crates/piopio/src/chat.rs:4182 crates/piopio/src/viewer.rs:453
 msgid "Couldn’t copy the picture"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4194 crates/piopio/src/viewer.rs:408
+#: crates/piopio/src/chat.rs:4194 crates/piopio/src/viewer.rs:414
 msgid "Save File"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4216 crates/piopio/src/viewer.rs:430
+#: crates/piopio/src/chat.rs:4216 crates/piopio/src/viewer.rs:436
 msgid "Saved"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4218 crates/piopio/src/viewer.rs:434
+#: crates/piopio/src/chat.rs:4218 crates/piopio/src/viewer.rs:440
 msgid "Couldn’t save the file: {error}"
 msgstr ""
 
