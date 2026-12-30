@@ -61,6 +61,14 @@
   </screenshots>
 
   <releases>
+    <release version="0.6.2" date="2026-12-29">
+      <description>
+        <p>A fix for group chats.</p>
+        <ul>
+          <li>Messages line up on the right whether or not someone has read them</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-29">
       <description>
         <p>A fix for selecting text.</p>

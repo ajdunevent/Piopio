@@ -2561,12 +2561,20 @@ impl ChatPage {
         let slot = gtk::Box::builder()
             .width_request(crate::readers::SIZE)
             .valign(gtk::Align::End)
+            .build();
+        // The room kept clear of the scrollbar goes around the slot: what a
+        // widget asks for includes its margins, which would otherwise eat
+        // into an empty slot and not a full one, and the messages wouldn't
+        // line up.
+        let place = gtk::Box::builder()
+            .valign(gtk::Align::End)
             .css_classes(["readers-place"])
             .build();
+        place.append(&slot);
         line.set_hexpand(true);
         let all = gtk::Box::builder().spacing(4).build();
         all.append(&line);
-        all.append(&slot);
+        all.append(&place);
         self.reader_slots.borrow_mut().insert(id.clone(), slot);
         self.fill_readers(&id);
         all.upcast()
