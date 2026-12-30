@@ -262,6 +262,9 @@ pub struct Tray {
     /// Shrinks large photos; shown when there's one. Goes under the box.
     pub compress: gtk::CheckButton,
     held: RefCell<Vec<Held>>,
+    /// Taken to be sent, and not sent yet: still in the folder, and in its
+    /// index, until each is.
+    sending: RefCell<Vec<Held>>,
     /// Where files wait with the draft; None until the conversation is
     /// known.
     folder: RefCell<Option<PathBuf>>,
@@ -310,6 +313,7 @@ impl Tray {
             row,
             compress,
             held: RefCell::default(),
+            sending: RefCell::default(),
             folder: RefCell::default(),
             with_text: Cell::new(false),
             hidden: Cell::new(false),
@@ -462,19 +466,36 @@ impl Tray {
     pub fn take(self: &Rc<Self>) -> (Vec<Outgoing>, bool) {
         let held: Vec<Held> = self.held.borrow_mut().drain(..).collect();
         let shrink = held.iter().any(shrinkable) && self.compress.is_active();
+        let files = held.iter().map(|h| h.file.clone()).collect();
+        self.sending.borrow_mut().extend(held);
         self.redraw();
-        (held.into_iter().map(|h| h.file).collect(), shrink)
+        (files, shrink)
     }
 
     /// Done with a sent file: its copy goes, and the index without it.
     pub fn sent(&self, file: &Outgoing) {
+        self.sending
+            .borrow_mut()
+            .retain(|h| h.file.path != file.path);
         file.discard();
         self.save_index();
     }
 
-    /// Files that couldn't be sent go back in the tray.
+    /// Files that couldn't be sent go back in the tray, as they were.
     pub fn put_back(self: &Rc<Self>, files: Vec<Outgoing>) {
-        self.add(files);
+        let back: Vec<Held> = {
+            let mut sending = self.sending.borrow_mut();
+            files
+                .iter()
+                .filter_map(|f| {
+                    let at = sending.iter().position(|h| h.file.path == f.path)?;
+                    Some(sending.remove(at))
+                })
+                .collect()
+        };
+        self.held.borrow_mut().extend(back);
+        self.save_index();
+        self.redraw();
     }
 
     fn remove(self: &Rc<Self>, at: usize) {
@@ -491,28 +512,27 @@ impl Tray {
         }
     }
 
-    /// Lists what's kept in the folder, for next time.
+    /// Lists what's kept in the folder, for next time: what waits, and
+    /// what's still being sent. The folder goes once nothing is left in it.
+    /// Right away, not later: a later one could undo a newer one, or take
+    /// away files that came meanwhile.
     fn save_index(&self) {
         let Some(folder) = self.folder.borrow().clone() else {
             return;
         };
         let mut index = String::new();
-        for h in self.held.borrow().iter().filter(|h| h.kept) {
+        let (held, sending) = (self.held.borrow(), self.sending.borrow());
+        for h in held.iter().chain(sending.iter()).filter(|h| h.kept) {
             if let Some(stored) = h.file.path.file_name() {
                 index.push_str(&format!("{}\t{}\n", stored.to_string_lossy(), h.file.name));
             }
         }
-        glib::spawn_future_local(async move {
-            let _ = blocking(move || {
-                if index.is_empty() {
-                    let _ = std::fs::remove_dir_all(&folder);
-                } else {
-                    let _ = std::fs::create_dir_all(&folder);
-                    let _ = std::fs::write(folder.join("index"), index);
-                }
-            })
-            .await;
-        });
+        if index.is_empty() {
+            let _ = std::fs::remove_dir_all(&folder);
+        } else {
+            let _ = std::fs::create_dir_all(&folder);
+            let _ = std::fs::write(folder.join("index"), index);
+        }
     }
 
     fn show_note(&self) {

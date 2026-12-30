@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Piopio\n"
 "Report-Msgid-Bugs-To: https://dev.dunevent.net/aj/Piopio/issues\n"
-"POT-Creation-Date: 2026-12-29 19:34-0600\n"
+"POT-Creation-Date: 2026-12-29 22:07-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -358,8 +358,8 @@ msgstr ""
 msgid "The group chat doesn’t know that message"
 msgstr ""
 
-#: crates/piopio/src/animation.rs:144 crates/piopio/src/attach.rs:630
-#: crates/piopio/src/attach.rs:640
+#: crates/piopio/src/animation.rs:144 crates/piopio/src/attach.rs:650
+#: crates/piopio/src/attach.rs:660
 msgid "Play"
 msgstr ""
 
@@ -367,31 +367,31 @@ msgstr ""
 msgid "Can’t play this picture"
 msgstr ""
 
-#: crates/piopio/src/attach.rs:300
+#: crates/piopio/src/attach.rs:303
 msgid "_Compress photos"
 msgstr ""
 
-#: crates/piopio/src/attach.rs:524
+#: crates/piopio/src/attach.rs:544
 msgid "Your text will be sent after the file."
 msgstr ""
 
-#: crates/piopio/src/attach.rs:525
+#: crates/piopio/src/attach.rs:545
 msgid "Files will be sent individually."
 msgstr ""
 
-#: crates/piopio/src/attach.rs:527
+#: crates/piopio/src/attach.rs:547
 msgid "Files will be sent individually, with your text after them."
 msgstr ""
 
-#: crates/piopio/src/attach.rs:531
+#: crates/piopio/src/attach.rs:551
 msgid "Too big to keep if you close Piopio."
 msgstr ""
 
-#: crates/piopio/src/attach.rs:644
+#: crates/piopio/src/attach.rs:664
 msgid "Pause"
 msgstr ""
 
-#: crates/piopio/src/attach.rs:693 crates/piopio/src/members.rs:109
+#: crates/piopio/src/attach.rs:713 crates/piopio/src/members.rs:109
 msgid "Remove"
 msgstr ""
 
@@ -936,7 +936,7 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4071 crates/piopio/src/viewer.rs:354
+#: crates/piopio/src/chat.rs:4071 crates/piopio/src/viewer.rs:362
 msgid "Copy Image"
 msgstr ""
 
@@ -964,7 +964,7 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4113 crates/piopio/src/viewer.rs:345
+#: crates/piopio/src/chat.rs:4113 crates/piopio/src/viewer.rs:353
 msgid "Save As…"
 msgstr ""
 
@@ -980,19 +980,19 @@ msgstr ""
 msgid "Delete for Everyone"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4182 crates/piopio/src/viewer.rs:439
+#: crates/piopio/src/chat.rs:4182 crates/piopio/src/viewer.rs:447
 msgid "Couldn’t copy the picture"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4194 crates/piopio/src/viewer.rs:400
+#: crates/piopio/src/chat.rs:4194 crates/piopio/src/viewer.rs:408
 msgid "Save File"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4216 crates/piopio/src/viewer.rs:422
+#: crates/piopio/src/chat.rs:4216 crates/piopio/src/viewer.rs:430
 msgid "Saved"
 msgstr ""
 
-#: crates/piopio/src/chat.rs:4218 crates/piopio/src/viewer.rs:426
+#: crates/piopio/src/chat.rs:4218 crates/piopio/src/viewer.rs:434
 msgid "Couldn’t save the file: {error}"
 msgstr ""
 

@@ -61,6 +61,15 @@
   </screenshots>
 
   <releases>
+    <release version="0.6.3" date="2026-12-29">
+      <description>
+        <p>Fixes for sending files and looking at pictures.</p>
+        <ul>
+          <li>Several files attached together all send, instead of stopping with “os error 2”</li>
+          <li>The picture window can be closed again after it has been closed once and reopened</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.2" date="2026-12-29">
       <description>
         <p>A fix for group chats.</p>

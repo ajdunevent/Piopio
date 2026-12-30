@@ -287,14 +287,17 @@ impl Shown {
             .height_request(294)
             .content(&toasts)
             .css_classes(["viewer"])
+            // Kept for next time: once destroyed, a window can't be shown
+            // again, and one that is can't be closed.
+            .hide_on_close(true)
             .build();
         if let Some(main) = &main {
             window.set_application(main.application().as_ref());
             // It isn't there without the other.
-            let weak = window.downgrade();
-            main.connect_destroy(move |_| {
-                if let Some(window) = weak.upgrade() {
-                    window.destroy();
+            main.connect_destroy(|_| {
+                if let Some(shown) = SHOWN.with_borrow_mut(Option::take) {
+                    shown.viewer.take();
+                    shown.window.destroy();
                 }
             });
         }
@@ -305,13 +308,18 @@ impl Shown {
             Some(gtk::NamedAction::new("window.close")),
         ));
         window.add_controller(keys);
-        window.connect_destroy(|_| {
-            SHOWN.with_borrow_mut(|s| s.take());
-        });
         let shown = Rc::new(Self {
             window,
             toasts,
             viewer: RefCell::default(),
+        });
+        // Hidden, it lets go of what it showed (a moving picture stops).
+        let weak = Rc::downgrade(&shown);
+        shown.window.connect_hide(move |_| {
+            if let Some(shown) = weak.upgrade() {
+                shown.viewer.take();
+                shown.toasts.set_child(gtk::Widget::NONE);
+            }
         });
         SHOWN.with_borrow_mut(|s| *s = Some(shown.clone()));
         shown
