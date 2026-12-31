@@ -443,40 +443,36 @@ pub async fn has_camera() -> bool {
 }
 
 /// Whether this device has a microphone, without opening it: Some(false)
-/// only when the sound system lists none (its "monitors", which record
-/// what's playing, don't count); None when that can't be told.
+/// only when the sound system lists none; None when that can't be told.
+///
+/// Only PulseAudio, or PipeWire in its place, is asked. GStreamer's device
+/// monitor asks ALSA as well, which opens all the sound hardware to see what
+/// it can do: on phones with Android drivers, the microphone then stays
+/// silent for every app. (Found by Spoon.)
 pub async fn has_microphone() -> Option<bool> {
     if std::env::var("PIOPIO_AUDIO_SOURCE").is_ok() {
         return Some(true);
     }
     blocking(|| {
         gst::init().ok()?;
-        let monitor = gst::DeviceMonitor::new();
-        monitor.add_filter(Some("Audio/Source"), None);
+        let provider = gst::DeviceProviderFactory::by_name("pulsedeviceprovider")?;
         // No sound system to ask.
-        monitor.start().ok()?;
-        let devices = monitor.devices();
-        monitor.stop();
-        if monitor.providers().is_empty() {
-            return None;
-        }
-        Some(devices.iter().any(|d| !is_monitor(d)))
+        provider.start().ok()?;
+        let devices = provider.devices();
+        provider.stop();
+        Some(devices.iter().any(is_microphone))
     })
     .await
     .flatten()
 }
 
-fn is_monitor(device: &gst::Device) -> bool {
-    let props = gst::prelude::DeviceExt::properties(device);
-    let prop = |k: &str| {
-        props
-            .as_ref()
-            .and_then(|p| p.get::<String>(k).ok())
-            .unwrap_or_default()
-    };
-    prop("device.class") == "monitor"
-        || prop("media.class").starts_with("Audio/Sink")
-        || gst::prelude::DeviceExt::display_name(device).starts_with("Monitor of")
+/// It records, and not what a speaker plays.
+fn is_microphone(device: &gst::Device) -> bool {
+    use gst::prelude::DeviceExt;
+    let class = device
+        .properties()
+        .and_then(|s| s.get::<String>("device.class").ok());
+    device.has_classes("Audio/Source") && class.as_deref() != Some("monitor")
 }
 
 /// Whether a `/dev/video*` device captures pictures (VIDIOC_QUERYCAP), as

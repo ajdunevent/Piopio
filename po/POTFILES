@@ -25,6 +25,7 @@ crates/piopio/src/location.rs
 crates/piopio/src/main.rs
 crates/piopio/src/members.rs
 crates/piopio/src/panel.rs
+crates/piopio/src/plus.rs
 crates/piopio/src/prefs.rs
 crates/piopio/src/readers.rs
 crates/piopio/src/typing.rs

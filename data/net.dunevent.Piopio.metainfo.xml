@@ -61,6 +61,15 @@
   </screenshots>
 
   <releases>
+    <release version="0.6.5" date="2026-12-30">
+      <description>
+        <p>A new + menu, and a fix for microphones.</p>
+        <ul>
+          <li>The + menu is a grid of buttons, with formatting and capturing unfolding in it</li>
+          <li>Looking for a microphone no longer opens the sound hardware, which could silence the microphone on some phones</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.4" date="2026-12-29">
       <description>
         <p>A better fix for the picture window.</p>

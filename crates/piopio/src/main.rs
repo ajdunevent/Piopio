@@ -23,6 +23,7 @@ mod location;
 mod marks;
 mod members;
 mod panel;
+mod plus;
 mod prefs;
 mod readers;
 mod service_link;

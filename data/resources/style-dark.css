@@ -1,0 +1,6 @@
+/* With the dark style, on top of style.css (libadwaita loads it). */
+
+/* What unfolds in the + menu: deeper shadows to show on dark. */
+.unfolded {
+  box-shadow: inset 0 9px 8px -6px rgba(0,0,0,0.55), inset 0 -9px 8px -6px rgba(0,0,0,0.55);
+}

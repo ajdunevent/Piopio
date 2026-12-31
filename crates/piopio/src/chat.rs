@@ -440,14 +440,11 @@ impl ChatPage {
             .valign(gtk::Align::End)
             .css_classes(["flat", "circular", "composer-button", "encryption", "on"])
             .build();
-        // Photo and video only where there's a camera, audio only with a
-        // microphone (filled in below).
-        let attach_menu = gtk::gio::Menu::new();
-        fill_attach_menu(&attach_menu, (false, false, true));
+        // A grid of what can be added (as in Spoon): photo and video only
+        // where there's a camera, audio only with a microphone (filled in
+        // below).
         let attach = gtk::MenuButton::builder()
-            .icon_name("list-add-symbolic")
             .tooltip_text(gettext("Add"))
-            .menu_model(&attach_menu)
             .direction(gtk::ArrowType::Up)
             .css_classes(["flat", "circular", "composer-button"])
             .valign(gtk::Align::End)
@@ -455,6 +452,7 @@ impl ChatPage {
         let line = gtk::Box::builder().spacing(2).build();
         // The + hugs the text after it.
         attach.add_css_class("add-button");
+        let plus = crate::plus::Plus::new(&attach);
         line.append(&attach);
         line.append(&entry.widget);
         line.append(&lock);
@@ -886,20 +884,18 @@ impl ChatPage {
         // again whenever the menu opens (a webcam or headset plugged in
         // meanwhile). Audio stays when it can't be told.
         {
-            let menu = attach_menu.clone();
-            let shown: Rc<Cell<(bool, bool, bool)>> = Rc::new(Cell::new((false, false, true)));
             let weak = Rc::downgrade(&this);
             let check = move || {
-                let (menu, shown) = (menu.clone(), shown.clone());
-                let sends = !weak.upgrade().is_some_and(|this| this.enter_new_line());
+                let plus = plus.clone();
+                let new_line = !weak.upgrade().is_some_and(|this| this.enter_new_line());
                 glib::spawn_future_local(async move {
                     let camera = capture::has_camera().await;
                     let microphone = capture::has_microphone().await != Some(false);
-                    let now = (camera, microphone, sends);
-                    if shown.get() != now {
-                        shown.set(now);
-                        fill_attach_menu(&menu, now);
-                    }
+                    plus.offer(crate::plus::Offers {
+                        camera,
+                        microphone,
+                        new_line,
+                    });
                 });
             };
             check();
@@ -5025,38 +5021,6 @@ pub fn spoiler_line(hint: &str) -> String {
     } else {
         fill(&gettext("Spoiler: {subject}"), &[("subject", hint.trim())])
     }
-}
-
-/// The share menu: a file always, a photo and video with a camera, audio
-/// with a microphone, and where you are.
-/// What the + offers: whether there's a camera and a microphone, and
-/// whether Enter sends.
-fn fill_attach_menu(menu: &gtk::gio::Menu, (camera, microphone, sends): (bool, bool, bool)) {
-    menu.remove_all();
-    menu.append(Some(&gettext("Choose _File…")), Some("attach.file"));
-    menu.append(Some(&gettext("_Emoji…")), Some("attach.emoji"));
-    if sends {
-        // For keyboards on the screen, which have no Shift+Enter.
-        menu.append(Some(&gettext("_New Line")), Some("attach.new-line"));
-    }
-    let kinds = gtk::gio::Menu::new();
-    for (action, label, _) in crate::format::all() {
-        // Shown as written: an underscore here is no mnemonic.
-        let label = label.replace('_', "__");
-        kinds.append(Some(&label), Some(&format!("attach.{action}")));
-    }
-    menu.append_submenu(Some(&gettext("Fo_rmatting")), &kinds);
-    menu.append(Some(&gettext("Send as _Spoiler")), Some("attach.spoiler"));
-    if camera {
-        menu.append(Some(&gettext("Take _Photo…")), Some("attach.photo"));
-    }
-    if microphone {
-        menu.append(Some(&gettext("Record _Audio…")), Some("attach.audio"));
-    }
-    if camera {
-        menu.append(Some(&gettext("Record _Video…")), Some("attach.video"));
-    }
-    menu.append(Some(&gettext("_Location…")), Some("attach.location"));
 }
 
 /// The clipboard's contents in one format, as bytes.
